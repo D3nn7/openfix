@@ -9,4 +9,5 @@ coverage
 .vite
 *.tsbuildinfo
 /data
+/apps/api/data
 /.claude/settings.local.json

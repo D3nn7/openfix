@@ -92,9 +92,11 @@ Everything day-to-day is configured in the UI (sources, schedule, notifications,
 
 ```bash
 pnpm install
-APP_URL=http://localhost:5173 pnpm dev   # API on :3000 (embedded database), web on :5173
+pnpm demo       # seeded demo instance on http://localhost:5173, no external services
 pnpm verify     # typecheck, lint, format check, tests, build
 ```
+
+Real dev instance: `APP_URL=http://localhost:5173 pnpm dev`. Details, options and troubleshooting: [docs/development.md](docs/development.md).
 
 - Migrations: `pnpm db:generate` after schema changes.
 - New findings source: skill `add-source`. New notification event: skill `add-notification-event`.
