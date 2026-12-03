@@ -34,7 +34,12 @@ export function Typewriter({
   return (
     <span aria-label={text}>
       <span aria-hidden="true">{text.slice(0, length)}</span>
-      {cursor ? <span className="cursor" aria-hidden="true" /> : null}
+      {cursor ? (
+        <span
+          aria-hidden="true"
+          className="ml-0.5 inline-block h-[0.95em] w-[0.5ch] translate-y-[0.12em] animate-caret bg-brand"
+        />
+      ) : null}
     </span>
   );
 }

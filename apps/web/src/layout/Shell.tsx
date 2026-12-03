@@ -1,8 +1,37 @@
-import { useState } from 'react';
+import {
+  Activity,
+  Bell,
+  Bug,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  Settings as SettingsIcon,
+  Wrench,
+  type LucideIcon,
+} from 'lucide-react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { version } from '../../package.json';
 import { useAuthActions, useDashboard, useHealth, useMe } from '../api/hooks';
-import { Button, StatusDot, Typewriter, type DotTone } from '../ui';
+import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+} from '@/components/ui/sidebar';
+import { StatusDot, ThemeToggle, type DotTone } from '../ui';
 import { useGoToShortcuts } from './shortcuts';
 
 const STATUS_TONE: Record<string, DotTone> = {
@@ -12,9 +41,16 @@ const STATUS_TONE: Record<string, DotTone> = {
   unconfigured: 'unconfigured',
 };
 
+interface NavItem {
+  to: string;
+  label: string;
+  hint: string;
+  icon: LucideIcon;
+  count: number | null;
+}
+
 export function Shell() {
   useGoToShortcuts();
-  const [open, setOpen] = useState(false);
   const me = useMe();
   const dashboard = useDashboard();
   const health = useHealth();
@@ -27,72 +63,118 @@ export function Shell() {
   );
   const activeRuns = dashboard.data?.runs.active ?? 0;
 
-  const nav = [
-    { to: '/dashboard', label: 'Dashboard', hint: 'g d', count: null },
-    { to: '/findings', label: 'Findings', hint: 'g f', count: openFindings || null },
-    { to: '/applications', label: 'Applications', hint: 'g a', count: null },
-    { to: '/runs', label: 'Fix runs', hint: 'g r', count: activeRuns || null },
-    { to: '/notifications', label: 'Notifications', hint: 'g n', count: null },
-    { to: '/settings', label: 'Settings', hint: 'g s', count: null },
+  const nav: NavItem[] = [
+    { to: '/dashboard', label: 'Dashboard', hint: 'd', icon: LayoutDashboard, count: null },
+    { to: '/findings', label: 'Findings', hint: 'f', icon: Bug, count: openFindings || null },
+    { to: '/applications', label: 'Applications', hint: 'a', icon: Package, count: null },
+    { to: '/runs', label: 'Fix runs', hint: 'r', icon: Wrench, count: activeRuns || null },
+    { to: '/notifications', label: 'Notifications', hint: 'n', icon: Bell, count: null },
+    { to: '/settings', label: 'Settings', hint: 's', icon: SettingsIcon, count: null },
   ];
 
   return (
-    <div className="shell">
-      <aside className={`sidebar${open ? ' open' : ''}`}>
-        <div className="brand">
-          <span className="brand-name">
-            <span className="brand-mark">✻</span> <Typewriter text="OpenFix" speedMs={70} />
-          </span>
-          <span className="faint">v{version}</span>
-        </div>
-        <Button className="menu-toggle" small onClick={() => setOpen((value) => !value)}>
-          {open ? 'Close' : 'Menu'}
-        </Button>
-        <nav className="nav" aria-label="Main" onClick={() => setOpen(false)} key={location.key}>
-          {nav.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => (isActive ? 'active' : '')}
+    <SidebarProvider>
+      <Sidebar>
+        <SidebarHeader className="px-4 pt-5 pb-3">
+          <div className="flex items-baseline gap-2">
+            <span aria-hidden="true" className="text-xl leading-none text-brand">
+              ✻
+            </span>
+            <span className="font-serif text-xl font-medium tracking-tight">OpenFix</span>
+            <span className="font-mono text-[11px] text-muted-foreground">v{version}</span>
+          </div>
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupContent>
+              <SidebarMenu aria-label="Main">
+                {nav.map((item) => (
+                  <SidebarMenuItem key={item.to}>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={location.pathname.startsWith(item.to)}
+                      className="group/nav"
+                    >
+                      <NavLink to={item.to}>
+                        <item.icon />
+                        <span>{item.label}</span>
+                        <span
+                          aria-hidden="true"
+                          className="ml-auto hidden items-center gap-0.5 group-hover/nav:flex md:group-hover/nav:flex"
+                        >
+                          <Kbd>g</Kbd>
+                          <Kbd>{item.hint}</Kbd>
+                        </span>
+                      </NavLink>
+                    </SidebarMenuButton>
+                    {item.count ? <SidebarMenuBadge>{item.count}</SidebarMenuBadge> : null}
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+          <SidebarSeparator />
+          <SidebarGroup>
+            <SidebarGroupLabel className="gap-1.5">
+              <Activity className="size-3.5" /> System
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <ul aria-label="System status" className="grid gap-1 px-2 text-sm">
+                {(health.data ?? []).map((component) => (
+                  <li
+                    key={component.id}
+                    title={component.detail}
+                    className="flex items-center gap-2 truncate text-muted-foreground"
+                  >
+                    <StatusDot
+                      tone={STATUS_TONE[component.status] ?? 'idle'}
+                      label={component.status}
+                    />
+                    <span className="truncate">{component.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter className="gap-2 border-t p-3">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="grid size-8 shrink-0 place-items-center rounded-full bg-brand/15 text-sm font-medium text-brand uppercase"
             >
-              <span className="caret" aria-hidden="true">
-                ▸
-              </span>
-              <span>{item.label}</span>
-              {item.count ? <span className="badge-count">{item.count}</span> : null}
-              <span className="hint" aria-hidden="true">
-                [{item.hint}]
-              </span>
-            </NavLink>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <div aria-label="System status">
-            {(health.data ?? []).map((component) => (
-              <div key={component.id} className="truncate" title={component.detail}>
-                <StatusDot
-                  tone={STATUS_TONE[component.status] ?? 'idle'}
-                  label={component.status}
-                />
-                <span className="dim">{component.label}</span>
-              </div>
-            ))}
-          </div>
-          <div className="faint truncate" title={me.data?.email}>
-            {me.data?.email}
-          </div>
-          <div>
-            <Button small loading={logout.isPending} onClick={() => logout.mutate()}>
-              Log out
+              {me.data?.email.charAt(0) ?? '?'}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm" title={me.data?.email}>
+              {me.data?.email}
+            </span>
+            <ThemeToggle />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Log out"
+              disabled={logout.isPending}
+              onClick={() => logout.mutate()}
+            >
+              <LogOut className="size-4" />
             </Button>
           </div>
+        </SidebarFooter>
+      </Sidebar>
+      <SidebarInset className="min-w-0">
+        <div className="flex h-12 items-center gap-2 border-b px-4 md:hidden">
+          <SidebarTrigger aria-label="Open menu" />
+          <span aria-hidden="true" className="text-brand">
+            ✻
+          </span>
+          <span className="font-serif text-lg font-medium">OpenFix</span>
         </div>
-      </aside>
-      <main className="main">
-        <div className="main-inner" key={location.pathname}>
-          <Outlet />
-        </div>
-      </main>
-    </div>
+        <main className="mx-auto w-full max-w-6xl px-4 py-8 md:px-8" key={location.pathname}>
+          <div className="grid gap-6">
+            <Outlet />
+          </div>
+        </main>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }

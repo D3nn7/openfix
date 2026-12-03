@@ -1,22 +1,20 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 
-interface ToggleProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange'> {
+interface ToggleProps extends Omit<
+  ComponentProps<typeof Switch>,
+  'onChange' | 'onCheckedChange' | 'checked'
+> {
   label?: ReactNode;
+  checked?: boolean | undefined;
   onChange: (checked: boolean) => void;
 }
 
 export function Toggle({ label, onChange, checked, className, ...rest }: ToggleProps) {
   return (
-    <label className={['toggle', className].filter(Boolean).join(' ')}>
-      <input
-        {...rest}
-        type="checkbox"
-        checked={checked ?? false}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span className="mark" aria-hidden="true">
-        [<b>{checked ? 'x' : ' '}</b>]
-      </span>
+    <label className={cn('inline-flex items-center gap-2.5 text-sm', className)}>
+      <Switch {...rest} checked={checked ?? false} onCheckedChange={onChange} />
       {label ? <span>{label}</span> : null}
     </label>
   );

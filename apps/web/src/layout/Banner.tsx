@@ -8,11 +8,14 @@ export function Banner({
   tagline?: string;
 }) {
   return (
-    <div className="stack-sm">
-      <pre className="banner" aria-label="OpenFix">
+    <div className="grid gap-2">
+      <pre
+        aria-label="OpenFix"
+        className="font-mono text-[15px] leading-[1.1] font-bold tracking-tight text-brand select-none"
+      >
         {LOGO}
       </pre>
-      <p className="dim">
+      <p className="font-serif text-lg text-muted-foreground">
         <Typewriter text={tagline} speedMs={22} />
       </p>
     </div>

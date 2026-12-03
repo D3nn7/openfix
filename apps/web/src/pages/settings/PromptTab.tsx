@@ -2,7 +2,7 @@ import { DEFAULT_SYSTEM_PROMPT, promptSchema } from '@openfix/shared';
 import { useState } from 'react';
 import { usePrompt, useSettingsActions } from '../../api/hooks';
 import { validate } from '../../lib/validate';
-import { Box, Button, Field, Notice, QueryBoundary, Textarea, useToast } from '../../ui';
+import { Panel, Button, Field, Notice, QueryBoundary, Textarea, useToast } from '../../ui';
 
 function PromptForm({ initial }: { initial: string }) {
   const { prompt } = useSettingsActions();
@@ -12,7 +12,7 @@ function PromptForm({ initial }: { initial: string }) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(promptSchema, { systemPrompt: text });
@@ -21,7 +21,7 @@ function PromptForm({ initial }: { initial: string }) {
         prompt.mutate(checked.data, { onSuccess: () => toast.success('System prompt saved') });
       }}
     >
-      <p className="dim">
+      <p className="text-sm text-muted-foreground">
         Applies to every fix run. The platform adds the repository, branch and tool rules on top, so
         keep this about how to work, not where.
       </p>
@@ -36,7 +36,7 @@ function PromptForm({ initial }: { initial: string }) {
       {text !== DEFAULT_SYSTEM_PROMPT ? null : (
         <Notice tone="info">Using the default prompt.</Notice>
       )}
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           variant="primary"
@@ -59,10 +59,10 @@ function PromptForm({ initial }: { initial: string }) {
 export function PromptTab() {
   const query = usePrompt();
   return (
-    <Box title="System prompt">
+    <Panel title="System prompt">
       <QueryBoundary query={query}>
         {query.data ? <PromptForm initial={query.data.systemPrompt} /> : null}
       </QueryBoundary>
-    </Box>
+    </Panel>
   );
 }

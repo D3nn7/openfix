@@ -1,15 +1,24 @@
 import { NOTIFICATION_EVENTS, type NotificationTarget } from '@openfix/shared';
+import { Check, X } from 'lucide-react';
 import { useState } from 'react';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useNotificationLog, useTargetActions, useTargets } from '../api/hooks';
 import { TargetForm } from '../forms/TargetForm';
 import { relativeTime } from '../lib/format';
 import {
-  Box,
   Button,
   ConfirmButton,
   Dialog,
   EmptyState,
   PageHead,
+  Panel,
   QueryBoundary,
   Toggle,
   useToast,
@@ -29,44 +38,53 @@ function TargetRow({
   const { update, remove, test } = useTargetActions();
   const toast = useToast();
   return (
-    <tr>
-      <td className="nowrap">
-        {target.name}
-        <div className="cell-sub">{target.urlPreviews.join(', ')}</div>
-      </td>
-      <td className="dim">
+    <TableRow>
+      <TableCell className="pl-5 whitespace-normal">
+        <span className="font-medium">{target.name}</span>
+        <div className="text-xs text-muted-foreground">{target.urlPreviews.join(', ')}</div>
+      </TableCell>
+      <TableCell className="max-w-xs text-muted-foreground whitespace-normal">
         {target.events.length === NOTIFICATION_EVENTS.length
           ? 'all events'
           : target.events.map((event) => EVENT_LABEL.get(event) ?? event).join(', ')}
-      </td>
-      <td>
+      </TableCell>
+      <TableCell>
         <Toggle
           aria-label={`Enable ${target.name}`}
           checked={target.enabled}
           onChange={(enabled) => update.mutate({ id: target.id, patch: { enabled } })}
         />
-      </td>
-      <td className="nowrap">
-        <Button
-          small
-          loading={test.isPending}
-          onClick={() =>
-            test.mutate(target.id, {
-              onSuccess: (result) =>
-                result.ok ? toast.success('Test message delivered') : toast.error(result.message),
-            })
-          }
-        >
-          Test
-        </Button>{' '}
-        <Button small onClick={() => onEdit(target)}>
-          Edit
-        </Button>{' '}
-        <ConfirmButton small loading={remove.isPending} onConfirm={() => remove.mutate(target.id)}>
-          Delete
-        </ConfirmButton>
-      </td>
-    </tr>
+      </TableCell>
+      <TableCell className="pr-5 text-right">
+        <span className="inline-flex gap-2">
+          <Button
+            small
+            loading={test.isPending}
+            onClick={() =>
+              test.mutate(target.id, {
+                onSuccess: (result) =>
+                  result.ok ? toast.success('Test message delivered') : toast.error(result.message),
+              })
+            }
+          >
+            Test
+          </Button>
+          <Button small onClick={() => onEdit(target)}>
+            Edit
+          </Button>
+          <ConfirmButton
+            small
+            loading={remove.isPending}
+            title={`Delete ${target.name}?`}
+            description="The target is removed. Past deliveries stay in the log."
+            confirmLabel="Delete"
+            onConfirm={() => remove.mutate(target.id)}
+          >
+            Delete
+          </ConfirmButton>
+        </span>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -86,59 +104,63 @@ export function NotificationsPage() {
           </Button>
         }
       />
-      <Box title="Targets">
+      <Panel title="Targets" flush>
         <QueryBoundary query={targets}>
           {(targets.data ?? []).length === 0 ? (
             <EmptyState>No target yet. Add one to get alerts about findings and fixes.</EmptyState>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Target</th>
-                    <th>Events</th>
-                    <th>Enabled</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {(targets.data ?? []).map((target) => (
-                    <TargetRow key={target.id} target={target} onEdit={setEditing} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-5">Target</TableHead>
+                  <TableHead>Events</TableHead>
+                  <TableHead>Enabled</TableHead>
+                  <TableHead className="pr-5" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(targets.data ?? []).map((target) => (
+                  <TargetRow key={target.id} target={target} onEdit={setEditing} />
+                ))}
+              </TableBody>
+            </Table>
           )}
         </QueryBoundary>
-      </Box>
-      <Box title="Delivery log">
+      </Panel>
+      <Panel title="Delivery log" flush>
         <QueryBoundary query={log}>
           {(log.data ?? []).length === 0 ? (
             <EmptyState>Nothing sent yet.</EmptyState>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <tbody>
-                  {(log.data ?? []).slice(0, 50).map((entry) => (
-                    <tr key={entry.id}>
-                      <td className={entry.status === 'sent' ? 'ok' : 'error'}>
-                        {entry.status === 'sent' ? '✓' : '✗'}
-                      </td>
-                      <td className="faint nowrap">{relativeTime(entry.createdAt)}</td>
-                      <td className="nowrap">{entry.targetName}</td>
-                      <td className="dim nowrap">{entry.event}</td>
-                      <td>
-                        {entry.title}
-                        {entry.error ? <div className="cell-sub error">{entry.error}</div> : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableBody>
+                {(log.data ?? []).slice(0, 50).map((entry) => (
+                  <TableRow key={entry.id}>
+                    <TableCell className="w-8 pl-5">
+                      {entry.status === 'sent' ? (
+                        <Check className="size-4 text-success" aria-label="Sent" />
+                      ) : (
+                        <X className="size-4 text-destructive" aria-label="Failed" />
+                      )}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {relativeTime(entry.createdAt)}
+                    </TableCell>
+                    <TableCell>{entry.targetName}</TableCell>
+                    <TableCell className="text-muted-foreground">{entry.event}</TableCell>
+                    <TableCell className="pr-5 whitespace-normal">
+                      {entry.title}
+                      {entry.error ? (
+                        <div className="text-xs text-destructive">{entry.error}</div>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           )}
         </QueryBoundary>
-      </Box>
+      </Panel>
       {editing ? (
         <Dialog
           title={editing === 'new' ? 'Add notification target' : `Edit ${editing.name}`}

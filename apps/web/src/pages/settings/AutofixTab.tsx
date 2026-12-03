@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { useAutofix, useFixSettings, useSettingsActions } from '../../api/hooks';
 import { validate } from '../../lib/validate';
 import {
-  Box,
+  Panel,
   Button,
   Field,
   Input,
@@ -32,7 +32,7 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(autofixSchema, {
@@ -57,9 +57,11 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
           never merged automatically.
         </Notice>
       ) : (
-        <p className="dim">Off by default. You start fixes manually from the findings.</p>
+        <p className="text-sm text-muted-foreground">
+          Off by default. You start fixes manually from the findings.
+        </p>
       )}
-      <div className="grid-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Minimum severity" error={errors['minSeverity']}>
           <Select
             value={minSeverity}
@@ -116,7 +118,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(fixSchema, {
@@ -139,9 +141,11 @@ function FixForm({ initial }: { initial: FixSettings }) {
         label="Create the pull request automatically"
       />
       {createPr ? null : (
-        <p className="dim">Finished runs wait for your approval before anything is pushed.</p>
+        <p className="text-sm text-muted-foreground">
+          Finished runs wait for your approval before anything is pushed.
+        </p>
       )}
-      <div className="grid-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Branch prefix" error={errors['branchPrefix']}>
           <Input value={text.branchPrefix} onChange={set('branchPrefix')} />
         </Field>
@@ -183,16 +187,16 @@ export function AutofixTab() {
   const fix = useFixSettings();
   return (
     <>
-      <Box title="Auto-fix">
+      <Panel title="Auto-fix">
         <QueryBoundary query={autofix}>
           {autofix.data ? <AutofixForm initial={autofix.data} /> : null}
         </QueryBoundary>
-      </Box>
-      <Box title="Fix runs">
+      </Panel>
+      <Panel title="Fix runs">
         <QueryBoundary query={fix}>
           {fix.data ? <FixForm initial={fix.data} /> : null}
         </QueryBoundary>
-      </Box>
+      </Panel>
     </>
   );
 }

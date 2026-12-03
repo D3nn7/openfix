@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils';
 import { useReducedMotion, useTicker } from './motion';
 
 interface ProgressBarProps {
@@ -6,9 +7,17 @@ interface ProgressBarProps {
   width?: number;
   label?: string;
   showValue?: boolean;
+  className?: string;
 }
 
-export function ProgressBar({ value, max = 100, width = 20, label, showValue }: ProgressBarProps) {
+export function ProgressBar({
+  value,
+  max = 100,
+  width = 20,
+  label,
+  showValue,
+  className,
+}: ProgressBarProps) {
   const reduced = useReducedMotion();
   const indeterminate = value === undefined;
   const tick = useTicker(90, indeterminate && !reduced);
@@ -29,14 +38,15 @@ export function ProgressBar({ value, max = 100, width = 20, label, showValue }: 
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={max}
+      className={cn('inline-flex items-center gap-2 font-mono text-xs whitespace-pre', className)}
       {...(indeterminate ? {} : { 'aria-valuenow': value })}
     >
-      <span className="bar" aria-hidden="true">
-        [<span className="empty">{before}</span>
-        {bar}
-        <span className="empty">{after}</span>]
+      <span aria-hidden="true">
+        <span className="text-muted-foreground/40">{before}</span>
+        <span className="text-brand">{bar}</span>
+        <span className="text-muted-foreground/40">{after}</span>
       </span>
-      {showValue && !indeterminate ? <span className="dim"> {value}</span> : null}
+      {showValue && !indeterminate ? <span className="text-muted-foreground">{value}</span> : null}
     </span>
   );
 }

@@ -1,40 +1,57 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Button } from './Button';
 
 interface ConfirmButtonProps extends Omit<ComponentProps<typeof Button>, 'onClick'> {
   confirmLabel?: string;
+  title?: string;
+  description?: ReactNode;
   onConfirm: () => void;
 }
 
 export function ConfirmButton({
-  confirmLabel = 'Really?',
+  confirmLabel = 'Confirm',
+  title = 'Are you sure?',
+  description = 'This cannot be undone.',
   onConfirm,
   children,
   variant = 'danger',
   ...rest
 }: ConfirmButtonProps) {
-  const [armed, setArmed] = useState(false);
-
-  useEffect(() => {
-    if (!armed) return;
-    const timer = setTimeout(() => setArmed(false), 4000);
-    return () => clearTimeout(timer);
-  }, [armed]);
-
   return (
-    <Button
-      {...rest}
-      variant={variant}
-      onClick={() => {
-        if (armed) {
-          setArmed(false);
-          onConfirm();
-        } else {
-          setArmed(true);
-        }
-      }}
-    >
-      {armed ? confirmLabel : children}
-    </Button>
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button {...rest} variant={variant}>
+          {children}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="font-serif text-xl font-medium">{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            onClick={onConfirm}
+            className={cn(variant === 'danger' && buttonVariants({ variant: 'destructive' }))}
+          >
+            {confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

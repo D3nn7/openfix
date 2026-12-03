@@ -17,7 +17,9 @@
     "test": "pnpm -r test",
     "db:generate": "pnpm --filter @openfix/api db:generate",
     "verify": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build",
-    "demo": "pnpm -r --parallel --filter @openfix/api --filter @openfix/web demo"
+    "dev:infra": "docker compose -f docker-compose.dev.yml up -d --wait postgres apprise docker-proxy && docker compose -f docker-compose.dev.yml build sandbox-image",
+    "dev:infra:down": "docker compose -f docker-compose.dev.yml down",
+    "dev:reset": "docker compose -f docker-compose.dev.yml down -v && rm -rf apps/api/data"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

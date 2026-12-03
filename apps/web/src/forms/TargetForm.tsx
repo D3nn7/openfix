@@ -66,7 +66,7 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -93,10 +93,8 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
           }}
         />
       </Field>
-      <fieldset className="stack-sm" style={{ border: 'none', margin: 0, padding: 0 }}>
-        <legend className="dim" style={{ padding: 0 }}>
-          Events
-        </legend>
+      <fieldset className="grid gap-3">
+        <legend className="mb-1 text-sm font-medium">Events</legend>
         {NOTIFICATION_EVENTS.map((entry) => (
           <div key={entry.id}>
             <Toggle
@@ -104,7 +102,7 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
               onChange={(on) => toggleEvent(entry.id, on)}
               label={
                 <>
-                  {entry.label} <span className="faint">– {entry.description}</span>
+                  {entry.label} <span className="text-muted-foreground">– {entry.description}</span>
                 </>
               }
             />
@@ -113,7 +111,7 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
       </fieldset>
       {result ? <Notice tone={result.ok ? 'ok' : 'error'}>{result.message}</Notice> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           loading={testUrls.isPending}
           disabled={urls.length === 0}

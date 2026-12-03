@@ -16,7 +16,9 @@ function NotFound() {
   return (
     <>
       <PageHead title="Not found" sub="This page does not exist." />
-      <Link to="/dashboard">Back to the dashboard</Link>
+      <Link to="/dashboard" className="text-primary underline-offset-4 hover:underline">
+        Back to the dashboard
+      </Link>
     </>
   );
 }

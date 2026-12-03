@@ -1,0 +1,51 @@
+name: openfix-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openfix
+      POSTGRES_PASSWORD: openfix
+      POSTGRES_DB: openfix
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U openfix -d openfix']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  apprise:
+    image: caronc/apprise:latest
+    restart: unless-stopped
+    environment:
+      APPRISE_STATEFUL_MODE: disabled
+    ports:
+      - '127.0.0.1:8000:8000'
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      EXEC: 1
+      IMAGES: 1
+      NETWORKS: 1
+      POST: 1
+    ports:
+      - '127.0.0.1:2375:2375'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  sandbox-image:
+    profiles: ['build']
+    build:
+      context: .
+      dockerfile: docker/sandbox.Dockerfile
+    image: openfix-sandbox:latest
+
+volumes:
+  postgres-data:

@@ -1,4 +1,6 @@
+import { CircleAlert, CircleCheck } from 'lucide-react';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 
 interface ToastItem {
   id: number;
@@ -33,13 +35,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="toasts" aria-live="polite">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+      >
         {items.map((item) => (
-          <div key={item.id} className={`toast ${item.tone === 'error' ? 'error' : ''}`}>
-            <span className={item.tone === 'error' ? 'error' : 'ok'}>
-              {item.tone === 'error' ? '✗' : '✓'}
-            </span>{' '}
-            {item.text}
+          <div
+            key={item.id}
+            className={cn(
+              'pointer-events-auto flex animate-in items-start gap-2.5 rounded-lg border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg duration-200 fade-in slide-in-from-bottom-2',
+              item.tone === 'error' && 'border-destructive/40',
+            )}
+          >
+            {item.tone === 'error' ? (
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+            ) : (
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
+            )}
+            <span>{item.text}</span>
           </div>
         ))}
       </div>

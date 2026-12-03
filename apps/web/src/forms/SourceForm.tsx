@@ -19,7 +19,7 @@ export function SourceForm({ onCreated }: { onCreated?: () => void }) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         create.mutate(
@@ -63,7 +63,7 @@ export function SourceForm({ onCreated }: { onCreated?: () => void }) {
       </Field>
       {result ? <Notice tone={result.ok ? 'ok' : 'error'}>{result.message}</Notice> : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           loading={test.isPending}
           disabled={!valid}

@@ -10,12 +10,12 @@ export function PageHead({
   actions?: ReactNode;
 }) {
   return (
-    <header className="row-between">
-      <div className="page-head">
-        <h1 className="page-title">{title}</h1>
-        {sub ? <p className="page-sub">{sub}</p> : null}
+    <header className="flex animate-rise flex-wrap items-end justify-between gap-4">
+      <div className="min-w-0">
+        <h1 className="font-serif text-3xl font-medium tracking-tight">{title}</h1>
+        {sub ? <p className="mt-1 text-sm text-muted-foreground">{sub}</p> : null}
       </div>
-      {actions ? <div className="row">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }

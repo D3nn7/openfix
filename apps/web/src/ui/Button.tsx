@@ -1,8 +1,10 @@
-import type { ButtonHTMLAttributes } from 'react';
+import type { ComponentProps } from 'react';
+import { Button as ShadButton } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Spinner } from './Spinner';
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'default' | 'primary' | 'danger';
+interface ButtonProps extends Omit<ComponentProps<typeof ShadButton>, 'variant' | 'size'> {
+  variant?: 'default' | 'primary' | 'danger' | 'ghost';
   small?: boolean;
   loading?: boolean;
 }
@@ -17,16 +19,23 @@ export function Button({
   type = 'button',
   ...rest
 }: ButtonProps) {
-  const classes = ['btn', variant !== 'default' ? variant : '', small ? 'small' : '', className]
-    .filter(Boolean)
-    .join(' ');
+  const shadVariant = variant === 'primary' ? 'default' : variant === 'ghost' ? 'ghost' : 'outline';
   return (
-    <button {...rest} type={type} className={classes} disabled={disabled || loading}>
-      <span className="btn-label">
-        {loading ? <Spinner label="Working" /> : null}
-        {loading ? ' ' : null}
-        {children}
-      </span>
-    </button>
+    <ShadButton
+      {...rest}
+      type={type}
+      variant={shadVariant}
+      size={small ? 'sm' : 'default'}
+      disabled={disabled || loading}
+      className={cn(
+        'active:translate-y-px',
+        variant === 'danger' &&
+          'border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive dark:border-destructive/40',
+        className,
+      )}
+    >
+      {loading ? <Spinner label="Working" className="text-current" /> : null}
+      {children}
+    </ShadButton>
   );
 }

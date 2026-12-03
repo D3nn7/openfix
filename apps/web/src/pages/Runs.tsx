@@ -1,7 +1,15 @@
 import { Link, useNavigate } from 'react-router-dom';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useRuns } from '../api/hooks';
 import { RUN_STATUS_META, formatCompact, formatDuration, relativeTime } from '../lib/format';
-import { Box, EmptyState, PageHead, QueryBoundary, StatusDot } from '../ui';
+import { EmptyState, PageHead, Panel, QueryBoundary, StatusDot } from '../ui';
 
 export function RunsPage() {
   const runs = useRuns();
@@ -14,79 +22,88 @@ export function RunsPage() {
         title="Fix runs"
         sub="Every run works in its own sandbox. Open one to watch it, chat with the agent or review the diff."
       />
-      <Box title={`${rows.length} run${rows.length === 1 ? '' : 's'}`}>
+      <Panel title={`${rows.length} run${rows.length === 1 ? '' : 's'}`} flush>
         <QueryBoundary query={runs}>
           {rows.length === 0 ? (
             <EmptyState>
-              No fix runs yet. Start one from <Link to="/findings">Findings</Link>.
+              No fix runs yet. Start one from{' '}
+              <Link to="/findings" className="text-primary underline-offset-4 hover:underline">
+                Findings
+              </Link>
+              .
             </EmptyState>
           ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Status</th>
-                    <th>Application</th>
-                    <th>Findings</th>
-                    <th>Trigger</th>
-                    <th>Tokens</th>
-                    <th>Duration</th>
-                    <th>Started</th>
-                    <th>PR</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((run) => {
-                    const meta = RUN_STATUS_META[run.status];
-                    const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
-                    return (
-                      <tr
-                        key={run.id}
-                        className="clickable"
-                        onClick={() => navigate(`/runs/${run.id}`)}
-                      >
-                        <td className="nowrap">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-5">Status</TableHead>
+                  <TableHead>Application</TableHead>
+                  <TableHead>Findings</TableHead>
+                  <TableHead>Trigger</TableHead>
+                  <TableHead>Tokens</TableHead>
+                  <TableHead>Duration</TableHead>
+                  <TableHead>Started</TableHead>
+                  <TableHead className="pr-5">PR</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((run) => {
+                  const meta = RUN_STATUS_META[run.status];
+                  const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
+                  return (
+                    <TableRow
+                      key={run.id}
+                      className="cursor-pointer"
+                      onClick={() => navigate(`/runs/${run.id}`)}
+                    >
+                      <TableCell className="pl-5">
+                        <span className="inline-flex items-center gap-2">
                           <StatusDot tone={meta.tone} />
-                          <Link to={`/runs/${run.id}`}>{meta.label}</Link>
-                        </td>
-                        <td>
-                          {run.resourceName}
-                          <div className="cell-sub">{run.repoFullName}</div>
-                        </td>
-                        <td>{run.findingIds.length}</td>
-                        <td className="dim">{run.trigger}</td>
-                        <td className="dim nowrap">
-                          {formatCompact(run.usage.inputTokens + run.usage.outputTokens)}
-                        </td>
-                        <td className="dim nowrap">
-                          {run.startedAt
-                            ? formatDuration(end - new Date(run.startedAt).getTime())
-                            : '–'}
-                        </td>
-                        <td className="faint nowrap">{relativeTime(run.createdAt)}</td>
-                        <td>
-                          {run.prUrl ? (
-                            <a
-                              href={run.prUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              #{run.prNumber}
-                            </a>
-                          ) : (
-                            <span className="faint">–</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <Link to={`/runs/${run.id}`} className="font-medium hover:underline">
+                            {meta.label}
+                          </Link>
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        {run.resourceName}
+                        <div className="text-xs text-muted-foreground">{run.repoFullName}</div>
+                      </TableCell>
+                      <TableCell className="tabular-nums">{run.findingIds.length}</TableCell>
+                      <TableCell className="text-muted-foreground">{run.trigger}</TableCell>
+                      <TableCell className="text-muted-foreground tabular-nums">
+                        {formatCompact(run.usage.inputTokens + run.usage.outputTokens)}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground tabular-nums">
+                        {run.startedAt
+                          ? formatDuration(end - new Date(run.startedAt).getTime())
+                          : '–'}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {relativeTime(run.createdAt)}
+                      </TableCell>
+                      <TableCell className="pr-5">
+                        {run.prUrl ? (
+                          <a
+                            href={run.prUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary underline-offset-4 hover:underline"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            #{run.prNumber}
+                          </a>
+                        ) : (
+                          <span className="text-muted-foreground">–</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           )}
         </QueryBoundary>
-      </Box>
+      </Panel>
     </>
   );
 }

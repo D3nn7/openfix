@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import {
   createContext,
   useContext,
@@ -7,6 +8,15 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+import {
+  Field as ShadField,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from '@/components/ui/field';
+import { Input as ShadInput } from '@/components/ui/input';
+import { Textarea as ShadTextarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 
 interface FieldContextValue {
   id: string;
@@ -32,20 +42,12 @@ export function Field({ label, hint, error, children }: FieldProps) {
     <FieldContext.Provider
       value={{ id, describedBy: describedBy || undefined, invalid: Boolean(error) }}
     >
-      <div className="field">
-        <label htmlFor={id}>{label}</label>
+      <ShadField data-invalid={error ? true : undefined} className="gap-1.5">
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {children}
-        {hint ? (
-          <span id={`${id}-hint`} className="hint">
-            {hint}
-          </span>
-        ) : null}
-        {error ? (
-          <span id={`${id}-error`} className="field-error" role="alert">
-            ✗ {error}
-          </span>
-        ) : null}
-      </div>
+        {hint ? <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription> : null}
+        {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
+      </ShadField>
     </FieldContext.Provider>
   );
 }
@@ -61,25 +63,32 @@ function useFieldProps(): { id?: string; 'aria-describedby'?: string; 'aria-inva
 }
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <div className="prompt">
-      <input spellCheck={false} autoComplete="off" {...useFieldProps()} {...props} />
-    </div>
-  );
+  return <ShadInput spellCheck={false} autoComplete="off" {...useFieldProps()} {...props} />;
 }
 
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <div className="prompt">
-      <select {...useFieldProps()} {...props} />
+    <div className="relative">
+      <select
+        {...useFieldProps()}
+        {...props}
+        className={cn(
+          'h-9 w-full appearance-none rounded-md border border-input bg-transparent pr-9 pl-3 text-sm shadow-xs outline-none transition-[color,box-shadow] dark:bg-input/30',
+          'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          'disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive',
+          className,
+        )}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
+      />
     </div>
   );
 }
 
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return (
-    <div className="prompt multiline">
-      <textarea spellCheck={false} {...useFieldProps()} {...props} />
-    </div>
-  );
+  return <ShadTextarea spellCheck={false} {...useFieldProps()} {...props} />;
 }

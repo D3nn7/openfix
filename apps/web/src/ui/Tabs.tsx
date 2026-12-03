@@ -1,3 +1,5 @@
+import { Tabs as ShadTabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
 interface TabItem<T extends string> {
   id: T;
   label: string;
@@ -12,19 +14,14 @@ interface TabsProps<T extends string> {
 
 export function Tabs<T extends string>({ items, value, onChange, label }: TabsProps<T>) {
   return (
-    <div className="tabs" role="tablist" aria-label={label}>
-      {items.map((item) => (
-        <button
-          key={item.id}
-          role="tab"
-          type="button"
-          aria-selected={item.id === value}
-          className={`tab${item.id === value ? ' active' : ''}`}
-          onClick={() => onChange(item.id)}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
+    <ShadTabs value={value} onValueChange={(next) => onChange(next as T)}>
+      <TabsList aria-label={label} className="h-auto flex-wrap justify-start">
+        {items.map((item) => (
+          <TabsTrigger key={item.id} value={item.id} className="px-3.5">
+            {item.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </ShadTabs>
   );
 }

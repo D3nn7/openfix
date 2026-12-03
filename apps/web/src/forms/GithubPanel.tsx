@@ -1,15 +1,25 @@
+import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useGithub, useGithubActions } from '../api/hooks';
 import {
-  Box,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
   Button,
   ConfirmButton,
   EmptyState,
   Field,
   Input,
   Notice,
+  Panel,
   QueryBoundary,
+  linkClass,
   useToast,
 } from '../ui';
 
@@ -57,9 +67,9 @@ export function GithubPanel() {
   return (
     <QueryBoundary query={query}>
       {query.data && !query.data.configured ? (
-        <Box title="GitHub App">
-          <div className="stack-sm">
-            <p>
+        <Panel title="GitHub App">
+          <div className="grid gap-4">
+            <p className="text-sm">
               OpenFix pushes branches and opens pull requests through a GitHub App that you own. The
               app is created on GitHub with one click, using a manifest with minimal permissions
               (contents, pull requests: write).
@@ -79,20 +89,22 @@ export function GithubPanel() {
               </Button>
             </div>
           </div>
-        </Box>
+        </Panel>
       ) : null}
       {query.data?.configured && query.data.app ? (
-        <Box
+        <Panel
           title="GitHub App"
           tone="accent"
           actions={
             <>
               <Button small loading={refresh.isPending} onClick={() => refresh.mutate()}>
                 Refresh
-              </Button>{' '}
+              </Button>
               <ConfirmButton
                 small
-                confirmLabel="Remove?"
+                title="Disconnect the GitHub App?"
+                description="OpenFix forgets the app and its key. Open runs cannot push anymore."
+                confirmLabel="Disconnect"
                 loading={disconnect.isPending}
                 onConfirm={() =>
                   disconnect.mutate(undefined, {
@@ -105,57 +117,74 @@ export function GithubPanel() {
             </>
           }
         >
-          <div className="stack-sm">
-            <div>
-              <span className="ok">✓</span>{' '}
-              <a href={query.data.app.htmlUrl} target="_blank" rel="noreferrer">
+          <div className="grid gap-4">
+            <div className="flex items-center gap-2 text-sm">
+              <Check className="size-4 text-success" aria-hidden="true" />
+              <a
+                href={query.data.app.htmlUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={linkClass}
+              >
                 {query.data.app.name}
-              </a>{' '}
-              <span className="faint">({query.data.app.slug})</span>
+              </a>
+              <span className="text-muted-foreground">({query.data.app.slug})</span>
             </div>
             {query.data.installations.length === 0 ? (
               <Notice tone="warn">
                 The app is not installed yet. Install it on the repositories OpenFix may fix.
               </Notice>
             ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Account</th>
-                    <th>Repositories</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-0">Account</TableHead>
+                    <TableHead>Repositories</TableHead>
+                    <TableHead className="pr-0" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {query.data.installations.map((installation) => (
-                    <tr key={installation.id}>
-                      <td>{installation.account}</td>
-                      <td className="dim">{installation.repositorySelection}</td>
-                      <td>
-                        <a href={installation.htmlUrl} target="_blank" rel="noreferrer">
-                          manage
+                    <TableRow key={installation.id}>
+                      <TableCell className="pl-0">{installation.account}</TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {installation.repositorySelection}
+                      </TableCell>
+                      <TableCell className="pr-0 text-right">
+                        <a
+                          href={installation.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={linkClass}
+                        >
+                          Manage
                         </a>
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             )}
             {query.data.installUrl ? (
               <div>
-                <a href={query.data.installUrl} target="_blank" rel="noreferrer">
-                  ▸ Install on more repositories
+                <a
+                  href={query.data.installUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`${linkClass} text-sm`}
+                >
+                  Install on more repositories →
                 </a>
               </div>
             ) : null}
           </div>
-        </Box>
+        </Panel>
       ) : null}
       {flash === 'created' ? (
         <Notice tone="ok">
           GitHub App created. Now install it on your repositories.{' '}
-          <button className="linkish" onClick={() => setParams({})}>
-            dismiss
+          <button type="button" className={linkClass} onClick={() => setParams({})}>
+            Dismiss
           </button>
         </Notice>
       ) : null}

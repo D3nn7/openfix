@@ -2,7 +2,7 @@ import { passwordSchema } from '@openfix/shared';
 import { useState } from 'react';
 import { useAuthActions, useMe } from '../../api/hooks';
 import { validate } from '../../lib/validate';
-import { Box, Button, Field, Input, Notice, useToast } from '../../ui';
+import { Panel, Button, Field, Input, Notice, useToast } from '../../ui';
 
 export function AccountTab() {
   const me = useMe();
@@ -14,9 +14,9 @@ export function AccountTab() {
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <Box title="Account">
+    <Panel title="Account">
       <form
-        className="stack-sm"
+        className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           const checked = validate(passwordSchema, next);
@@ -37,7 +37,7 @@ export function AccountTab() {
           );
         }}
       >
-        <p className="dim">Signed in as {me.data?.email}</p>
+        <p className="text-sm text-muted-foreground">Signed in as {me.data?.email}</p>
         <Field label="Current password">
           <Input
             type="password"
@@ -63,7 +63,7 @@ export function AccountTab() {
           />
         </Field>
         {error ? <Notice tone="error">{error}</Notice> : null}
-        <div className="row">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="submit"
             variant="primary"
@@ -77,6 +77,6 @@ export function AccountTab() {
           </Button>
         </div>
       </form>
-    </Box>
+    </Panel>
   );
 }

@@ -1,117 +1,78 @@
-# Local development
+# Local development instance
 
-Everything below runs on your machine with Node 22 and pnpm 10 or 11. Docker is only needed for the optional real-backend setup.
+A complete OpenFix on your machine: real Postgres, real Apprise, real Docker sandboxes, and the app running from source with hot reload. You go through the actual onboarding wizard and use the product end to end.
+
+Requirements: Node 22, pnpm 10 or 11, Docker (Desktop or Engine) running.
 
 ```bash
 pnpm install
+pnpm dev:infra   # Postgres, Apprise, Docker socket proxy, sandbox image
+pnpm dev         # API + worker (one process) and the UI, both with hot reload
 ```
 
-## 1. Demo instance (no external services)
+Open <http://localhost:5173>. The first visit starts the onboarding.
 
-The fastest way to see and click through OpenFix:
+## Onboarding
+
+| Step          | What you need                                                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Admin account | Any email and a password with at least 12 characters                                                                                                                     |
+| Source        | URL and API token of a Coolify instance (Keys & Tokens → API tokens, read access is enough)                                                                              |
+| Notifications | An [Apprise URL](https://github.com/caronc/apprise/wiki) such as `ntfy://…`, `discord://…` or `mailto://…`. The local Apprise is already wired, use "Send test" to check |
+| LLM           | Provider, base URL, model and API key                                                                                                                                    |
+| GitHub App    | Created via GitHub's manifest flow. GitHub redirects your browser back to `http://localhost:5173`, so localhost works. Install the App on a throwaway repository you own |
+
+Then use it: **Check now** on the dashboard collects findings, **Fix** on a finding starts a run, `docker ps --filter label=openfix.managed=true` shows the sandbox, and the run page streams the agent live with chat, diff and file browser.
+
+## What runs where
+
+| Part                | Address                  | Notes                                                            |
+| ------------------- | ------------------------ | ---------------------------------------------------------------- |
+| UI (Vite)           | `http://localhost:5173`  | Proxies `/api` to the API                                        |
+| API + worker        | `http://localhost:3000`  | `OPENFIX_ROLE=all`, restarts on file changes                     |
+| Postgres 17         | `localhost:5432`         | user, password and database `openfix`                            |
+| Apprise API         | `http://localhost:8000`  | Stateless, nothing is stored                                     |
+| Docker socket proxy | `localhost:2375`         | Only containers, exec, images and networks; bound to `127.0.0.1` |
+| Sandbox image       | `openfix-sandbox:latest` | Built from `docker/sandbox.Dockerfile`                           |
+| App data            | `apps/api/data`          | Encryption key, repository workspaces                            |
+
+All infrastructure ports are bound to `127.0.0.1` only.
+
+## Configuration
+
+`.env.development` holds the local defaults and is committed. Put personal overrides in `.env.development.local` (git-ignored), for example:
 
 ```bash
-pnpm demo
+LOG_LEVEL=debug
+GITHUB_API_URL=https://github.example.com/api/v3   # GitHub Enterprise Server
+GITHUB_WEB_URL=https://github.example.com
 ```
 
-Open <http://localhost:5173> and log in with `admin@example.com` / `correct-horse-battery`.
+`APP_URL` must be the exact URL you open in the browser, otherwise the Origin check rejects logins and writes.
 
-`pnpm demo` starts the API (port 3000) and the Vite dev server (port 5173) with hot reload for the UI. The API is pre-filled with:
-
-- a Coolify source with 5 applications/services and 7 open findings (one resource is excluded)
-- two notification targets, LLM and GitHub App settings
-- two finished fix runs: one with a pull request, one awaiting approval (live sandbox, diff and file browser work)
-
-Everything external is replaced:
-
-| Real           | In the demo                                                        |
-| -------------- | ------------------------------------------------------------------ |
-| Postgres       | in-memory database, reset on every start                           |
-| Coolify        | seeded findings, "Check now" does nothing                          |
-| LLM            | scripted agent (lists files, writes `SECURITY_NOTES.md`, finishes) |
-| GitHub App     | fake installation, fake pull request URL                           |
-| Apprise        | prints `[demo] notification …` to the terminal                     |
-| Docker sandbox | temp directory on your machine (`LocalSandboxRuntime`)             |
-
-Starting a fix from the UI works end to end: the job runs the real pipeline (clone a local demo repo, agent loop, patch, commit, push to a local bare repo) with the scripted agent.
-
-Options:
-
-| Variable       | Default                 | Effect                                        |
-| -------------- | ----------------------- | --------------------------------------------- |
-| `DEMO_EMPTY=1` | –                       | Start empty to walk through the setup wizard  |
-| `PORT`         | `3000`                  | API port                                      |
-| `APP_URL`      | `http://localhost:5173` | Browser origin of the UI (must match exactly) |
-| `LOG_LEVEL`    | `warn`                  | API log level                                 |
-
-Code: `apps/api/src/dev/` (`demo.ts` entry, `demo-seed.ts` data, `demo-fakes.ts` fake LLM/GitHub/notifications). Edit `demo-seed.ts` to change the sample data.
-
-Only the API part of the demo: `pnpm --filter @openfix/api demo`.
-
-## 2. Real dev instance
+## Everyday commands
 
 ```bash
-APP_URL=http://localhost:5173 pnpm dev
-```
-
-- API on <http://localhost:3000> with an embedded database in `apps/api/data` (delete the folder to reset), UI on <http://localhost:5173>.
-- `APP_URL` must be the exact URL you open in the browser, otherwise the Origin check rejects logins and every write request.
-- The first visit opens the setup wizard. You need a reachable Coolify instance and API token for the source step.
-- Use a real Postgres instead with `DATABASE_URL=postgres://user:pass@localhost:5432/openfix`. Migrations run on start.
-
-### Optional: real Apprise, Docker sandboxes
-
-```bash
-docker run -d --name openfix-apprise -p 127.0.0.1:8000:8000 caronc/apprise:latest
-
-docker run -d --name openfix-docker-proxy -p 127.0.0.1:2375:2375 \
-  -e CONTAINERS=1 -e EXEC=1 -e IMAGES=1 -e NETWORKS=1 -e POST=1 \
-  -v /var/run/docker.sock:/var/run/docker.sock:ro \
-  tecnativa/docker-socket-proxy:0.3.0
-
-docker build -f docker/sandbox.Dockerfile -t openfix-sandbox:latest .
-```
-
-Start the dev server with the matching endpoints:
-
-```bash
-APP_URL=http://localhost:5173 APPRISE_URL=http://localhost:8000 \
-DOCKER_PROXY_HOST=localhost DOCKER_PROXY_PORT=2375 pnpm dev
-```
-
-Without the proxy the dashboard shows "Sandbox runtime" as unreachable and fix runs fail at start. Everything else keeps working.
-
-### GitHub App
-
-The setup creates the App through GitHub's manifest flow. GitHub redirects your browser back to `APP_URL`, so `http://localhost:5173` works. Pull requests need the App installed on the target repositories.
-
-## 3. Tests and checks
-
-```bash
-pnpm verify                                   # typecheck, lint, format check, tests, build
-pnpm test                                     # all unit and integration tests
-pnpm --filter @openfix/api test               # API only
+pnpm dev:infra:down   # stop the containers, keep all data
+pnpm dev:reset        # stop and delete containers, volumes and apps/api/data, then onboard again
+pnpm verify           # typecheck, lint, format check, tests, build
+pnpm test             # tests only
 pnpm --filter @openfix/api exec vitest run src/modules/fixes   # one folder
-pnpm --filter @openfix/web test               # UI helpers
-pnpm format                                   # auto-format
+pnpm db:generate      # after editing apps/api/src/platform/db/schema
 ```
+
+Inspect the database with `psql postgres://openfix:openfix@localhost:5432/openfix`. Migrations run automatically when the API starts; review generated SQL in `apps/api/drizzle` and commit it (skill `db-migration`).
 
 Tests need no Docker, no Postgres and no network: the database is in-memory PGlite, sandboxes use `LocalSandboxRuntime`, HTTP is faked. Shared helpers live in `apps/api/src/test`.
 
-## 4. Database changes
-
-```bash
-pnpm db:generate     # after editing apps/api/src/platform/db/schema
-```
-
-Review the generated SQL in `apps/api/drizzle` and commit it (skill `db-migration`).
-
 ## Troubleshooting
 
-| Symptom                                                      | Cause / fix                                                                   |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| Login or saving fails with 403                               | `APP_URL` does not match the URL in the browser (scheme, host and port)       |
-| `401` in the browser console before login                    | Expected, the UI checks the session on load                                   |
-| `EADDRINUSE`                                                 | Port 3000 or 5173 is taken: stop the other process or set `PORT` (API)        |
-| UI shows the wrong data after switching between demo and dev | Hard-reload the page, the session cookie belongs to the previous API instance |
-| Dashboard: Apprise or Sandbox runtime unreachable            | Expected without the optional containers above                                |
+| Symptom                                         | Cause / fix                                                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Login or saving fails with 403                  | `APP_URL` does not match the URL in the browser (scheme, host and port)                                                              |
+| API fails at start with a connection error      | Infra is not running: `pnpm dev:infra`                                                                                               |
+| Port 5432, 8000 or 2375 already in use          | Stop the other service (a local Postgres is the usual one)                                                                           |
+| Dashboard: "Sandbox runtime" unreachable        | Docker is not running or the proxy container is down. On macOS enable "Allow the default Docker socket to be used" in Docker Desktop |
+| Fix run fails with "image not found"            | `docker compose -f docker-compose.dev.yml build sandbox-image`                                                                       |
+| `401` in the browser console before login       | Expected, the UI checks the session on load                                                                                          |
+| Everything looks stale after switching branches | `pnpm dev:reset` and onboard again                                                                                                   |

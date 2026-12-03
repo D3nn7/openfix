@@ -3,7 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthActions, useMe, useSetupStatus } from '../api/hooks';
 import { CenterMessage } from '../layout/Guards';
 import { Banner } from '../layout/Banner';
-import { Box, Button, Field, Input, Loading, Notice } from '../ui';
+import { Panel, Button, Field, Input, Loading, Notice } from '../ui';
 
 export function LoginPage() {
   const setup = useSetupStatus();
@@ -29,9 +29,9 @@ export function LoginPage() {
   return (
     <CenterMessage>
       <Banner />
-      <Box title="Sign in" tone="accent">
+      <Panel title="Sign in" tone="accent">
         <form
-          className="stack-sm"
+          className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             setError(null);
@@ -62,18 +62,17 @@ export function LoginPage() {
             />
           </Field>
           {error ? <Notice tone="error">{error}</Notice> : null}
-          <div>
-            <Button
-              type="submit"
-              variant="primary"
-              loading={login.isPending}
-              disabled={!email || !password}
-            >
-              Log in
-            </Button>
-          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            className="w-full"
+            loading={login.isPending}
+            disabled={!email || !password}
+          >
+            Log in
+          </Button>
         </form>
-      </Box>
+      </Panel>
     </CenterMessage>
   );
 }

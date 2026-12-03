@@ -2,7 +2,7 @@ import { scheduleSchema, type ScheduleSettings } from '@openfix/shared';
 import { useState } from 'react';
 import { useSchedule, useSettingsActions } from '../../api/hooks';
 import { validate } from '../../lib/validate';
-import { Box, Button, Field, Input, QueryBoundary, useToast } from '../../ui';
+import { Panel, Button, Field, Input, QueryBoundary, useToast } from '../../ui';
 
 function humanMinutes(minutes: number): string {
   if (!Number.isFinite(minutes) || minutes <= 0) return '';
@@ -21,7 +21,7 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(scheduleSchema, {
@@ -69,10 +69,10 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
 export function ScheduleTab() {
   const query = useSchedule();
   return (
-    <Box title="Check schedule">
+    <Panel title="Check schedule">
       <QueryBoundary query={query}>
         {query.data ? <ScheduleForm initial={query.data} /> : null}
       </QueryBoundary>
-    </Box>
+    </Panel>
   );
 }

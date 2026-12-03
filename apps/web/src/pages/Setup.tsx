@@ -1,4 +1,5 @@
 import { passwordSchema } from '@openfix/shared';
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -16,7 +17,8 @@ import { TargetForm } from '../forms/TargetForm';
 import { Banner } from '../layout/Banner';
 import { CenterMessage } from '../layout/Guards';
 import { validate } from '../lib/validate';
-import { Box, Button, Field, Input, Loading, Notice, QueryBoundary } from '../ui';
+import { Button, Field, Input, Loading, Notice, Panel, QueryBoundary, linkClass } from '../ui';
+import { cn } from '@/lib/utils';
 
 const STEPS = [
   { id: 'source', label: 'Source' },
@@ -25,6 +27,16 @@ const STEPS = [
   { id: 'github', label: 'GitHub' },
 ] as const;
 type StepId = (typeof STEPS)[number]['id'];
+
+function Connected({ name, detail }: { name: string; detail: string }) {
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <Check className="size-4 shrink-0 text-success" aria-hidden="true" />
+      <span className="font-medium">{name}</span>
+      <span className="min-w-0 truncate text-muted-foreground">{detail}</span>
+    </div>
+  );
+}
 
 function AdminStep() {
   const { setupAdmin } = useAuthActions();
@@ -42,15 +54,17 @@ function AdminStep() {
   };
 
   return (
-    <Box title="Create the admin account" tone="accent">
+    <Panel title="Create the admin account" tone="accent">
       <form
-        className="stack-sm"
+        className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
       >
-        <p className="dim">This is the only account. It protects everything OpenFix can access.</p>
+        <p className="text-sm text-muted-foreground">
+          This is the only account. It protects everything OpenFix can access.
+        </p>
         <Field label="Email">
           <Input
             type="email"
@@ -77,61 +91,56 @@ function AdminStep() {
           />
         </Field>
         {error ? <Notice tone="error">{error}</Notice> : null}
-        <div>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={setupAdmin.isPending}
-            disabled={!email || !password}
-          >
-            Create account
-          </Button>
-        </div>
+        <Button
+          type="submit"
+          variant="primary"
+          className="w-full"
+          loading={setupAdmin.isPending}
+          disabled={!email || !password}
+        >
+          Create account
+        </Button>
       </form>
-    </Box>
+    </Panel>
   );
 }
 
 function SourceStep({ next }: { next: () => void }) {
   const sources = useSources();
   return (
-    <Box title="Connect Coolify" tone="accent">
-      <div className="stack-sm">
-        <p className="dim">
+    <Panel title="Connect Coolify" tone="accent">
+      <div className="grid gap-4">
+        <p className="text-sm text-muted-foreground">
           OpenFix reads deployments, health and vulnerabilities through the Coolify API. At least
           one source is required. More sources (SonarCloud, SonarQube) will follow.
         </p>
         {(sources.data ?? []).map((source) => (
-          <div key={source.id}>
-            <span className="ok">✓</span> {source.name}{' '}
-            <span className="faint">{source.baseUrl}</span>
-          </div>
+          <Connected key={source.id} name={source.name} detail={source.baseUrl} />
         ))}
         <SourceForm onCreated={next} />
         {(sources.data?.length ?? 0) > 0 ? (
           <div>
-            <Button onClick={next}>Continue</Button>
+            <Button variant="primary" onClick={next}>
+              Continue
+            </Button>
           </div>
         ) : null}
       </div>
-    </Box>
+    </Panel>
   );
 }
 
 function NotificationStep({ next }: { next: () => void }) {
   const targets = useTargets();
   return (
-    <Box title="Notifications" tone="accent">
-      <div className="stack-sm">
-        <p className="dim">
+    <Panel title="Notifications" tone="accent">
+      <div className="grid gap-4">
+        <p className="text-sm text-muted-foreground">
           Alerts are delivered through the bundled Apprise service. Any Apprise URL works (Discord,
           Slack, Telegram, email, …).
         </p>
         {(targets.data ?? []).map((target) => (
-          <div key={target.id}>
-            <span className="ok">✓</span> {target.name}{' '}
-            <span className="faint">{target.urlPreviews.join(', ')}</span>
-          </div>
+          <Connected key={target.id} name={target.name} detail={target.urlPreviews.join(', ')} />
         ))}
         <TargetForm onDone={next} />
         <div>
@@ -140,18 +149,18 @@ function NotificationStep({ next }: { next: () => void }) {
           </Button>
         </div>
       </div>
-    </Box>
+    </Panel>
   );
 }
 
 function LlmStep({ next }: { next: () => void }) {
   const llm = useLlm();
   return (
-    <Box title="LLM for fixes" tone="accent">
+    <Panel title="LLM for fixes" tone="accent">
       <QueryBoundary query={llm}>
         {llm.data ? (
-          <div className="stack-sm">
-            <p className="dim">
+          <div className="grid gap-4">
+            <p className="text-sm text-muted-foreground">
               The model that writes the fixes inside the sandbox. Auto-fix is off by default, so
               nothing runs without you.
             </p>
@@ -162,7 +171,7 @@ function LlmStep({ next }: { next: () => void }) {
           </div>
         ) : null}
       </QueryBoundary>
-    </Box>
+    </Panel>
   );
 }
 
@@ -198,20 +207,40 @@ export function SetupPage() {
   };
 
   return (
-    <CenterMessage>
+    <CenterMessage wide>
       <Banner tagline="Let's get you set up" />
       {me.data ? (
-        <div className="steps" aria-label="Setup progress">
-          {STEPS.map((entry) => {
+        <ol
+          aria-label="Setup progress"
+          className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm"
+        >
+          {STEPS.map((entry, index) => {
             const complete = status[entry.id];
-            const className = step === entry.id ? 'current' : complete ? 'done' : '';
+            const current = step === entry.id;
             return (
-              <span key={entry.id} className={className}>
-                {complete ? '✓' : step === entry.id ? '▸' : '○'} {entry.label}
-              </span>
+              <li
+                key={entry.id}
+                aria-current={current ? 'step' : undefined}
+                className={cn(
+                  'flex items-center gap-2 text-muted-foreground',
+                  current && 'font-medium text-foreground',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'grid size-5 place-items-center rounded-full border text-[11px]',
+                    complete && 'border-success bg-success/10 text-success',
+                    current && !complete && 'border-brand bg-brand/10 text-brand',
+                  )}
+                >
+                  {complete ? <Check className="size-3" /> : index + 1}
+                </span>
+                {entry.label}
+              </li>
             );
           })}
-        </div>
+        </ol>
       ) : null}
       {!me.data ? <AdminStep /> : null}
       {me.data && step === 'source' ? <SourceStep next={() => advance('source')} /> : null}
@@ -220,7 +249,7 @@ export function SetupPage() {
       ) : null}
       {me.data && step === 'llm' ? <LlmStep next={() => advance('llm')} /> : null}
       {me.data && step === 'github' ? (
-        <div className="stack-sm">
+        <div className="grid gap-4">
           <GithubPanel />
           <div>
             <Button onClick={() => advance('github')}>
@@ -230,33 +259,39 @@ export function SetupPage() {
         </div>
       ) : null}
       {me.data && step === 'done' ? (
-        <Box title="All set" tone="accent">
-          <div className="stack-sm">
-            {STEPS.map((entry) => (
-              <div key={entry.id}>
-                {status[entry.id] ? (
-                  <span className="ok">✓</span>
-                ) : (
-                  <span className="faint">○</span>
-                )}{' '}
-                {entry.label}{' '}
-                {status[entry.id] ? null : (
-                  <span className="faint">– configure later in Settings</span>
-                )}
-              </div>
-            ))}
-            <p className="dim">Auto-fix is off. You start fixes manually from the findings.</p>
+        <Panel title="All set" tone="accent">
+          <div className="grid gap-4">
+            <ul className="grid gap-2 text-sm">
+              {STEPS.map((entry) => (
+                <li key={entry.id} className="flex items-center gap-2">
+                  {status[entry.id] ? (
+                    <Check className="size-4 text-success" aria-hidden="true" />
+                  ) : (
+                    <span aria-hidden="true" className="w-4 text-center text-muted-foreground">
+                      ○
+                    </span>
+                  )}
+                  {entry.label}
+                  {status[entry.id] ? null : (
+                    <span className="text-muted-foreground">– configure later in Settings</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm text-muted-foreground">
+              Auto-fix is off. You start fixes manually from the findings.
+            </p>
             <div>
               <Button variant="primary" loading={completeSetup.isPending} onClick={finish}>
                 Open dashboard
               </Button>
             </div>
           </div>
-        </Box>
+        </Panel>
       ) : null}
       {me.data && step !== 'done' && status.source ? (
         <div>
-          <button className="linkish" onClick={finish}>
+          <button type="button" className={`${linkClass} text-sm`} onClick={finish}>
             Skip setup and configure later
           </button>
         </div>

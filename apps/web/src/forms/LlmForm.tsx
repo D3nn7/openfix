@@ -40,7 +40,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
 
   return (
     <form
-      className="stack-sm"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(llmInputSchema, input());
@@ -100,7 +100,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
           onChange={(event) => set({ apiKey: event.target.value })}
         />
       </Field>
-      <div className="grid-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Max output tokens" error={errors['maxTokens']}>
           <Input
             type="number"
@@ -123,7 +123,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
           {result.latencyMs !== null ? ` (${result.latencyMs} ms)` : ''}
         </Notice>
       ) : null}
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           loading={llmTest.isPending}
           disabled={!form.apiKey && !initial.hasApiKey}

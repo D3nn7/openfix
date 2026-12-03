@@ -1,27 +1,33 @@
 import { SEVERITIES, type Severity } from '@openfix/shared';
 import { Link, useNavigate } from 'react-router-dom';
+import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { useDashboard, useHealth, useSourceActions, useSources } from '../api/hooks';
 import { RUN_STATUS_META, relativeTime } from '../lib/format';
 import {
-  Box,
+  AsciiBar,
   Button,
   EmptyState,
   Notice,
   PageHead,
+  Panel,
   QueryBoundary,
   SeverityBadge,
+  Stat,
+  StatGrid,
   StatusDot,
   useToast,
   type DotTone,
 } from '../ui';
 
-const BAR_WIDTH = 24;
 const HEALTH_TONE: Record<string, DotTone> = {
   ok: 'ok',
   warn: 'warn',
   error: 'error',
   unconfigured: 'unconfigured',
 };
+
+const LINK =
+  'text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline';
 
 export function DashboardPage() {
   const dashboard = useDashboard();
@@ -48,6 +54,7 @@ export function DashboardPage() {
         sub={`Last check ${relativeTime(dashboard.data?.lastCheckAt)}`}
         actions={
           <Button
+            variant="primary"
             loading={check.isPending}
             disabled={(sources.data ?? []).length === 0}
             onClick={() => void checkAll()}
@@ -61,135 +68,132 @@ export function DashboardPage() {
           <>
             {(sources.data ?? []).length === 0 && !sources.isPending ? (
               <Notice tone="info">
-                No source connected yet. <Link to="/settings/sources">Add Coolify</Link> to start
-                checking.
+                No source connected yet.{' '}
+                <Link to="/settings/sources" className="underline underline-offset-4">
+                  Add Coolify
+                </Link>{' '}
+                to start checking.
               </Notice>
             ) : null}
-            <div className="stats">
-              <div className="stat">
-                <span className="value">
-                  {severities.reduce((sum, severity) => sum + (counts[severity] ?? 0), 0)}
-                </span>
-                <span className="label">open findings</span>
-              </div>
-              <div className="stat">
-                <span className="value">{dashboard.data.resources.total}</span>
-                <span className="label">
-                  applications ({dashboard.data.resources.excluded} excluded)
-                </span>
-              </div>
-              <div className="stat">
-                <span className="value">{dashboard.data.runs.active}</span>
-                <span className="label">fix runs active</span>
-              </div>
-              <div className="stat">
-                <span className="value">{dashboard.data.runs.last24h}</span>
-                <span className="label">runs in 24h</span>
-              </div>
-            </div>
-            <div className="grid-2">
-              <Box title="Open findings">
-                <div className="stack-sm">
+            <StatGrid>
+              <Stat
+                value={severities.reduce((sum, severity) => sum + (counts[severity] ?? 0), 0)}
+                label="open findings"
+              />
+              <Stat
+                value={dashboard.data.resources.total}
+                label={`applications (${dashboard.data.resources.excluded} excluded)`}
+              />
+              <Stat value={dashboard.data.runs.active} label="fix runs active" />
+              <Stat value={dashboard.data.runs.last24h} label="runs in 24h" />
+            </StatGrid>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <Panel title="Open findings">
+                <ul className="grid gap-2.5">
                   {severities.map((severity) => {
                     const value = counts[severity] ?? 0;
-                    const filled = Math.round((value / max) * BAR_WIDTH);
                     return (
-                      <div key={severity} className="row" style={{ gap: '1ch' }}>
+                      <li key={severity} className="flex items-center gap-3">
                         <SeverityBadge severity={severity} />
-                        <span className="bar" aria-hidden="true">
-                          {'█'.repeat(filled)}
-                          <span className="empty">{'░'.repeat(BAR_WIDTH - filled)}</span>
-                        </span>
-                        <span>{value}</span>
-                      </div>
+                        <AsciiBar value={value} max={max} />
+                        <span className="text-sm tabular-nums">{value}</span>
+                      </li>
                     );
                   })}
-                </div>
-              </Box>
-              <Box title="System">
+                </ul>
+              </Panel>
+              <Panel title="System">
                 <QueryBoundary query={health}>
-                  <div className="stack-sm">
+                  <ul className="grid gap-2.5">
                     {(health.data ?? []).map((component) => (
-                      <div key={component.id} className="row" style={{ gap: 0 }}>
+                      <li key={component.id} className="flex items-center gap-3 text-sm">
                         <StatusDot
                           tone={HEALTH_TONE[component.status] ?? 'idle'}
                           label={component.status}
                         />
-                        <span style={{ width: '18ch' }}>{component.label}</span>
-                        <span className="dim truncate grow">{component.detail}</span>
-                      </div>
+                        <span className="w-36 shrink-0">{component.label}</span>
+                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                          {component.detail}
+                        </span>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </QueryBoundary>
-              </Box>
+              </Panel>
             </div>
-            <Box
+            <Panel
               title="Recent findings"
+              flush
               actions={
-                <Link to="/findings" className="dim">
-                  all
+                <Link to="/findings" className={LINK}>
+                  View all
                 </Link>
               }
             >
               {dashboard.data.recentFindings.length === 0 ? (
                 <EmptyState>No open findings. Everything looks good.</EmptyState>
               ) : (
-                <div className="table-wrap">
-                  <table className="table">
-                    <tbody>
-                      {dashboard.data.recentFindings.map((finding) => (
-                        <tr
-                          key={finding.id}
-                          className="clickable"
-                          onClick={() => navigate('/findings')}
-                        >
-                          <td>
-                            <SeverityBadge severity={finding.severity} />
-                          </td>
-                          <td>{finding.title}</td>
-                          <td className="dim">{finding.resourceName}</td>
-                          <td className="faint nowrap">{relativeTime(finding.lastSeenAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <Table>
+                  <TableBody>
+                    {dashboard.data.recentFindings.map((finding) => (
+                      <TableRow
+                        key={finding.id}
+                        className="cursor-pointer"
+                        onClick={() => navigate('/findings')}
+                      >
+                        <TableCell className="pl-5">
+                          <SeverityBadge severity={finding.severity} />
+                        </TableCell>
+                        <TableCell className="whitespace-normal">{finding.title}</TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {finding.resourceName}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right text-muted-foreground">
+                          {relativeTime(finding.lastSeenAt)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
-            </Box>
-            <Box
+            </Panel>
+            <Panel
               title="Recent fix runs"
+              flush
               actions={
-                <Link to="/runs" className="dim">
-                  all
+                <Link to="/runs" className={LINK}>
+                  View all
                 </Link>
               }
             >
               {dashboard.data.recentRuns.length === 0 ? (
                 <EmptyState>No fix runs yet. Pick a finding and start one.</EmptyState>
               ) : (
-                <div className="table-wrap">
-                  <table className="table">
-                    <tbody>
-                      {dashboard.data.recentRuns.map((run) => (
-                        <tr
-                          key={run.id}
-                          className="clickable"
-                          onClick={() => navigate(`/runs/${run.id}`)}
-                        >
-                          <td className="nowrap">
+                <Table>
+                  <TableBody>
+                    {dashboard.data.recentRuns.map((run) => (
+                      <TableRow
+                        key={run.id}
+                        className="cursor-pointer"
+                        onClick={() => navigate(`/runs/${run.id}`)}
+                      >
+                        <TableCell className="pl-5">
+                          <span className="inline-flex items-center gap-2">
                             <StatusDot tone={RUN_STATUS_META[run.status].tone} />
                             {RUN_STATUS_META[run.status].label}
-                          </td>
-                          <td>{run.resourceName}</td>
-                          <td className="dim">{run.repoFullName}</td>
-                          <td className="faint nowrap">{relativeTime(run.createdAt)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                          </span>
+                        </TableCell>
+                        <TableCell>{run.resourceName}</TableCell>
+                        <TableCell className="text-muted-foreground">{run.repoFullName}</TableCell>
+                        <TableCell className="pr-5 text-right text-muted-foreground">
+                          {relativeTime(run.createdAt)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
-            </Box>
+            </Panel>
           </>
         ) : null}
       </QueryBoundary>

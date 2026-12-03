@@ -11,7 +11,7 @@ Autonomous, AI-assisted code fixing. OpenFix collects problems from your infrast
 - **Auto-fix** – off by default; severity threshold, concurrency and daily limits.
 - **GitHub App** – created through the manifest flow in the UI, pull requests by default (can be switched to manual approval).
 - **Exclusions** – exclude applications/deployments from fixing (e.g. third-party apps).
-- **UI** – Claude-Code-style terminal look (JetBrains Mono, ASCII frames, keyboard navigation `g d`, `g f`, …).
+- **UI** – Claude.ai-style interface (shadcn/ui, light and dark theme, ASCII and subtle animation as accents, keyboard navigation `g d`, `g f`, …).
 
 ## Architecture
 
@@ -92,11 +92,12 @@ Everything day-to-day is configured in the UI (sources, schedule, notifications,
 
 ```bash
 pnpm install
-pnpm demo       # seeded demo instance on http://localhost:5173, no external services
+pnpm dev:infra  # Postgres, Apprise, Docker socket proxy, sandbox image
+pnpm dev        # API + worker + UI with hot reload on http://localhost:5173
 pnpm verify     # typecheck, lint, format check, tests, build
 ```
 
-Real dev instance: `APP_URL=http://localhost:5173 pnpm dev`. Details, options and troubleshooting: [docs/development.md](docs/development.md).
+This is a full local instance including the onboarding wizard. Details, configuration and troubleshooting: [docs/development.md](docs/development.md).
 
 - Migrations: `pnpm db:generate` after schema changes.
 - New findings source: skill `add-source`. New notification event: skill `add-notification-event`.

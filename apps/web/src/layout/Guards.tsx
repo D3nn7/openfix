@@ -3,10 +3,12 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useMe, useSetupStatus } from '../api/hooks';
 import { ErrorState, Loading } from '../ui';
 
-export function CenterMessage({ children }: { children: ReactNode }) {
+export function CenterMessage({ children, wide }: { children: ReactNode; wide?: boolean }) {
   return (
-    <div className="center-page">
-      <div className="center-card">{children}</div>
+    <div className="grid min-h-svh place-items-center px-4 py-10">
+      <div className={`grid w-full animate-rise gap-6 ${wide ? 'max-w-xl' : 'max-w-md'}`}>
+        {children}
+      </div>
     </div>
   );
 }
