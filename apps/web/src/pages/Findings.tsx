@@ -57,21 +57,29 @@ export function FindingsPage() {
   const rows = useMemo(() => findings.data ?? [], [findings.data]);
   const selection = useFindingSelection(rows, resourceById);
   const filtered = resourceId !== '' || severity !== '' || kind !== '';
+  const fixable = status === 'open' ? rows.filter(selection.isFixable) : [];
   const applications = [...(resources.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <>
       <PageHead
         title="Findings"
-        sub="Problems reported by your sources, grouped by application. One fix run covers one application."
+        sub="Problems reported by your sources, grouped by application. Each application gets its own fix run and pull request."
         actions={
-          <Button
-            variant="primary"
-            disabled={selection.rows.length === 0}
-            onClick={() => setFixing(selection.rows)}
-          >
-            {`Fix selected (${selection.rows.length})`}
-          </Button>
+          <>
+            {selection.rows.length > 0 ? (
+              <Button onClick={() => setFixing(selection.rows)}>
+                {`Fix selected (${selection.rows.length})`}
+              </Button>
+            ) : null}
+            <Button
+              variant="primary"
+              disabled={fixable.length === 0}
+              onClick={() => setFixing(fixable)}
+            >
+              {`Fix all (${fixable.length})`}
+            </Button>
+          </>
         }
       />
       <div className="grid gap-4">

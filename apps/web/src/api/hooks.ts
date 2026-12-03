@@ -2,6 +2,8 @@ import {
   advisorySchema,
   autofixSchema,
   componentStatusSchema,
+  bulkRunResultSchema,
+  bulkRunSchema,
   createRunSchema,
   dashboardSchema,
   deliveryResultSchema,
@@ -26,6 +28,7 @@ import {
   sourceTestResultSchema,
   targetSchema,
   type AutofixSettings,
+  type BulkRunInput,
   type CreateRunInput,
   type CreateSourceInput,
   type CreateTargetInput,
@@ -332,6 +335,14 @@ export function useRunActions() {
       mutationFn: (input: CreateRunInput) =>
         post('/api/runs', runSchema, createRunSchema.parse(input)),
       onSuccess: store,
+    }),
+    createMany: useMutation({
+      mutationFn: (input: BulkRunInput) =>
+        post('/api/runs/bulk', bulkRunResultSchema, bulkRunSchema.parse(input)),
+      onSuccess: (result) => {
+        for (const run of result.runs) client.setQueryData(keys.run(run.id), run);
+        return refresh();
+      },
     }),
     cancel: useMutation({
       mutationFn: (id: string) => post(`/api/runs/${id}/cancel`, runSchema),

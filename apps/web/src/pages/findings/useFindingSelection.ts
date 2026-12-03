@@ -1,13 +1,13 @@
-import type { Finding, Resource } from '@openfix/shared';
+import { isRunActive, type Finding, type Resource } from '@openfix/shared';
 import { useCallback, useMemo, useState } from 'react';
+import { useRuns } from '../../api/hooks';
 
 export interface FindingSelection {
   rows: Finding[];
   isSelected: (finding: Finding) => boolean;
   isFixable: (finding: Finding) => boolean;
-  isBlocked: (finding: Finding) => boolean;
+  isBusy: (finding: Finding) => boolean;
   toggle: (finding: Finding, on: boolean) => void;
-  toggleGroup: (findings: Finding[], on: boolean) => void;
   clear: () => void;
 }
 
@@ -16,23 +16,34 @@ export function useFindingSelection(
   resourceById: Map<string, Resource>,
 ): FindingSelection {
   const [selected, setSelected] = useState<string[]>([]);
+  const runs = useRuns();
+  // The API allows one open run per application (running or waiting for approval).
+  const busyResources = useMemo(
+    () =>
+      new Set(
+        (runs.data ?? [])
+          .filter((run) => isRunActive(run.status) || run.status === 'awaiting_approval')
+          .map((run) => run.resourceId),
+      ),
+    [runs.data],
+  );
 
   const rows = useMemo(
     () => findings.filter((finding) => selected.includes(finding.id)),
     [findings, selected],
   );
-  const lockedResource = rows[0]?.resourceId ?? null;
 
   const isFixable = useCallback(
     (finding: Finding) =>
       finding.status === 'open' &&
       finding.activeRunId === null &&
+      !busyResources.has(finding.resourceId) &&
       (resourceById.get(finding.resourceId)?.fixable ?? false),
-    [resourceById],
+    [resourceById, busyResources],
   );
-  const isBlocked = useCallback(
-    (finding: Finding) => lockedResource !== null && lockedResource !== finding.resourceId,
-    [lockedResource],
+  const isBusy = useCallback(
+    (finding: Finding) => finding.status === 'open' && busyResources.has(finding.resourceId),
+    [busyResources],
   );
 
   const toggle = useCallback((finding: Finding, on: boolean) => {
@@ -41,23 +52,12 @@ export function useFindingSelection(
     );
   }, []);
 
-  const toggleGroup = useCallback(
-    (group: Finding[], on: boolean) => {
-      const ids = group.filter(isFixable).map((finding) => finding.id);
-      setSelected((current) =>
-        on ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)),
-      );
-    },
-    [isFixable],
-  );
-
   return {
     rows,
     isSelected: (finding) => selected.includes(finding.id),
     isFixable,
-    isBlocked,
+    isBusy,
     toggle,
-    toggleGroup,
     clear: () => setSelected([]),
   };
 }

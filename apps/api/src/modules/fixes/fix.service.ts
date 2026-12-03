@@ -3,7 +3,11 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import {
+  MAX_FINDINGS_PER_RUN,
+  SEVERITIES,
   isRunActive,
+  type BulkRunInput,
+  type BulkRunResult,
   type CreateRunInput,
   type Finding,
   type FixSettings,
@@ -130,6 +134,48 @@ export class FixService {
     });
     await this.enqueue(row.id, 'run');
     return runs.getDto(row.id);
+  }
+
+  /** One run per application: findings are grouped, the most severe go first when a group exceeds the cap. */
+  async startMany(input: BulkRunInput): Promise<BulkRunResult> {
+    const selected = await this.deps.findings.getMany(input.findingIds);
+    if (selected.length === 0 || selected.length !== new Set(input.findingIds).size)
+      throw badRequest('Some findings do not exist');
+
+    const groups = new Map<string, Finding[]>();
+    for (const finding of selected) {
+      if (finding.status !== 'open') continue;
+      groups.set(finding.resourceId, [...(groups.get(finding.resourceId) ?? []), finding]);
+    }
+
+    const result: BulkRunResult = { runs: [], skipped: [], deferred: 0 };
+    for (const [resourceId, group] of groups) {
+      const ranked = [...group].sort(
+        (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
+      );
+      const batch = ranked.slice(0, MAX_FINDINGS_PER_RUN);
+      try {
+        result.runs.push(
+          await this.start(
+            {
+              findingIds: batch.map((finding) => finding.id),
+              ...(input.instructions ? { instructions: input.instructions } : {}),
+            },
+            'manual',
+          ),
+        );
+        result.deferred += ranked.length - batch.length;
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        result.skipped.push({
+          resourceId,
+          resourceName: group[0]?.resourceName ?? 'Unknown application',
+          findingCount: group.length,
+          reason: error.message,
+        });
+      }
+    }
+    return result;
   }
 
   async postMessage(id: string, text: string, author: string): Promise<void> {

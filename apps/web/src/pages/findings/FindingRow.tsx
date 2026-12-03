@@ -40,7 +40,6 @@ export function FindingRow({
   const [open, setOpen] = useState(false);
   const { ignore, reopen } = useFindingActions();
   const fixable = selection.isFixable(finding);
-  const blocked = selection.isBlocked(finding);
 
   return (
     <li className={cn('border-b last:border-b-0', open && 'bg-muted/30')}>
@@ -49,7 +48,7 @@ export function FindingRow({
           className="mt-1"
           aria-label={`Select ${finding.title}`}
           checked={selection.isSelected(finding)}
-          disabled={!fixable || blocked}
+          disabled={!fixable}
           onCheckedChange={(on) => selection.toggle(finding, on === true)}
         />
         <div className="grid min-w-0 flex-1 gap-1">
@@ -94,7 +93,16 @@ export function FindingRow({
             </Link>
           ) : (
             <>
-              <Button small disabled={!fixable} onClick={() => onFix([finding])}>
+              <Button
+                small
+                disabled={!fixable}
+                title={
+                  selection.isBusy(finding)
+                    ? 'A fix run for this application is already in progress'
+                    : undefined
+                }
+                onClick={() => onFix([finding])}
+              >
                 Fix
               </Button>
               {finding.status === 'open' ? (

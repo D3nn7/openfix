@@ -55,6 +55,7 @@ export function ApplicationDetailPage() {
   const findingRows = useMemo(() => open.data ?? [], [open.data]);
   const selection = useFindingSelection(findingRows, resourceById);
   const counts = countBySeverity(findingRows);
+  const fixable = findingRows.filter(selection.isFixable);
   const resourceRuns = (runs.data ?? []).filter((run) => run.resourceId === id);
 
   const back = (
@@ -171,14 +172,21 @@ export function ApplicationDetailPage() {
               title={`${findingRows.length} open finding${findingRows.length === 1 ? '' : 's'}`}
               flush
               actions={
-                <Button
-                  small
-                  variant="primary"
-                  disabled={selection.rows.length === 0}
-                  onClick={() => setFixing(selection.rows)}
-                >
-                  {`Fix selected (${selection.rows.length})`}
-                </Button>
+                <>
+                  {selection.rows.length > 0 ? (
+                    <Button small onClick={() => setFixing(selection.rows)}>
+                      {`Fix selected (${selection.rows.length})`}
+                    </Button>
+                  ) : null}
+                  <Button
+                    small
+                    variant="primary"
+                    disabled={fixable.length === 0}
+                    onClick={() => setFixing(fixable)}
+                  >
+                    {`Fix all (${fixable.length})`}
+                  </Button>
+                </>
               }
             >
               <QueryBoundary query={open}>

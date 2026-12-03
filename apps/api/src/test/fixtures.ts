@@ -41,3 +41,48 @@ export async function seedVulnerability(
     .where(eq(resources.externalId, 'shop'));
   return { findingId: finding?.id ?? '', resourceId: resource?.id ?? '' };
 }
+
+export interface SeedApplication {
+  externalId: string;
+  name: string;
+  repoFullName: string | null;
+  findings: Array<{ severity: 'critical' | 'high' | 'medium' | 'low' | 'info'; title: string }>;
+}
+
+/** Adds another application with findings to the source created by `seedVulnerability`. */
+export async function seedApplication(ctx: TestApp, app: SeedApplication): Promise<string[]> {
+  const [source] = await ctx.handle.db.select().from(sources);
+  await ingestSnapshot(ctx.handle.db, ctx.container.clock, source?.id ?? '', {
+    scope: 'security',
+    resources: [
+      {
+        externalId: app.externalId,
+        kind: 'application',
+        name: app.name,
+        repoFullName: app.repoFullName,
+        gitBranch: 'main',
+      },
+    ],
+    resourcesComplete: false,
+    findings: app.findings.map((finding, index) => ({
+      resourceExternalId: app.externalId,
+      kind: 'vulnerability' as const,
+      fingerprint: `vulnerability:${app.externalId}:${index}`,
+      severity: finding.severity,
+      title: finding.title,
+      summary: finding.title,
+      details: {},
+    })),
+    coverage: {},
+    warnings: [],
+  });
+  const [resource] = await ctx.handle.db
+    .select()
+    .from(resources)
+    .where(eq(resources.externalId, app.externalId));
+  const rows = await ctx.handle.db
+    .select()
+    .from(findings)
+    .where(eq(findings.resourceId, resource?.id ?? ''));
+  return rows.map((row) => row.id);
+}

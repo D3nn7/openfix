@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestApp, type TestApp } from '../../test/app';
-import { FIXTURE_REPO, seedVulnerability } from '../../test/fixtures';
+import { FIXTURE_REPO, seedApplication, seedVulnerability } from '../../test/fixtures';
 import { LocalSandboxRuntime } from '../../test/local-runtime';
 
 describe('run and dashboard routes', () => {
@@ -74,6 +74,79 @@ describe('run and dashboard routes', () => {
     const cancelled = await call('POST', `/api/runs/${run.id}/cancel`);
     expect(cancelled.json().status).toBe('cancelled');
     expect((await call('POST', `/api/runs/${run.id}/approve`)).statusCode).toBe(409);
+  });
+
+  it('fixes all findings with one run per application', async () => {
+    const apiIds = await seedApplication(ctx, {
+      externalId: 'api',
+      name: 'Api',
+      repoFullName: 'acme/api',
+      findings: [
+        { severity: 'low', title: 'minor issue' },
+        { severity: 'critical', title: 'major issue' },
+      ],
+    });
+    const docsIds = await seedApplication(ctx, {
+      externalId: 'docs',
+      name: 'Docs',
+      repoFullName: null,
+      findings: [{ severity: 'high', title: 'docs issue' }],
+    });
+    vi.spyOn(ctx.container.github, 'accessibleRepos').mockResolvedValue(
+      new Set([FIXTURE_REPO, 'acme/api']),
+    );
+
+    const response = await call('POST', '/api/runs/bulk', {
+      findingIds: [findingId, ...apiIds, ...docsIds],
+      instructions: 'keep it small',
+    });
+    expect(response.statusCode).toBe(201);
+    const result = response.json();
+    expect(result.runs).toHaveLength(2);
+    expect(result.runs.map((run: { repoFullName: string }) => run.repoFullName).sort()).toEqual([
+      'acme/api',
+      FIXTURE_REPO,
+    ]);
+    const apiRun = result.runs.find(
+      (run: { repoFullName: string }) => run.repoFullName === 'acme/api',
+    );
+    expect([...apiRun.findingIds].sort()).toEqual([...apiIds].sort());
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ resourceName: 'Docs', findingCount: 1 }),
+    ]);
+    expect(result.deferred).toBe(0);
+
+    const again = (await call('POST', '/api/runs/bulk', { findingIds: [findingId] })).json();
+    expect(again.runs).toHaveLength(0);
+    expect(again.skipped[0].reason).toMatch(/already in progress/);
+  });
+
+  it('caps a run at the maximum findings, most severe first, and reports the rest', async () => {
+    const ids = await seedApplication(ctx, {
+      externalId: 'big',
+      name: 'Big',
+      repoFullName: FIXTURE_REPO,
+      findings: Array.from({ length: 101 }, (_, index) => ({
+        severity: index === 100 ? ('critical' as const) : ('low' as const),
+        title: `issue ${index}`,
+      })),
+    });
+    const result = (await call('POST', '/api/runs/bulk', { findingIds: ids })).json();
+    expect(result.runs).toHaveLength(1);
+    expect(result.runs[0].findingIds).toHaveLength(100);
+    expect(result.deferred).toBe(1);
+    const critical = (await ctx.container.findings.getMany(ids)).find(
+      (finding) => finding.severity === 'critical',
+    );
+    expect(result.runs[0].findingIds).toContain(critical?.id);
+  });
+
+  it('rejects a bulk request with unknown findings', async () => {
+    const response = await call('POST', '/api/runs/bulk', {
+      findingIds: ['6f1c1c1e-86a3-4c0e-9d3a-0f4b2f1c9a11'],
+    });
+    expect(response.statusCode).toBe(400);
+    expect((await call('POST', '/api/runs/bulk', { findingIds: [] })).statusCode).toBe(400);
   });
 
   it('returns 404 for unknown runs and rejects unsafe sandbox paths', async () => {

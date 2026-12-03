@@ -1,4 +1,6 @@
 import {
+  bulkRunResultSchema,
+  bulkRunSchema,
   createRunSchema,
   okSchema,
   postMessageSchema,
@@ -38,6 +40,12 @@ export const fixRoutes: FastifyPluginAsyncZod<{ container: Container }> = async 
     '/api/runs',
     { schema: { body: createRunSchema, response: { 201: runSchema } } },
     async (request, reply) => reply.status(201).send(await fixes.start(request.body, 'manual')),
+  );
+
+  app.post(
+    '/api/runs/bulk',
+    { schema: { body: bulkRunSchema, response: { 201: bulkRunResultSchema } } },
+    async (request, reply) => reply.status(201).send(await fixes.startMany(request.body)),
   );
 
   app.get(

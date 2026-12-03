@@ -1,7 +1,6 @@
 import type { Finding, Resource } from '@openfix/shared';
 import { Link } from 'react-router-dom';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Panel, linkClass } from '../../ui';
+import { Button, Panel, linkClass } from '../../ui';
 import { FindingRow } from './FindingRow';
 import type { FindingSelection } from './useFindingSelection';
 
@@ -23,8 +22,6 @@ export function GroupedFindings({ findings, resourceById, selection, onFix }: Fi
       {[...groups.entries()].map(([resourceId, group]) => {
         const resource = resourceById.get(resourceId);
         const fixable = group.filter(selection.isFixable);
-        const allSelected = fixable.length > 0 && fixable.every(selection.isSelected);
-        const blocked = group.some(selection.isBlocked);
         return (
           <Panel
             key={resourceId}
@@ -33,21 +30,15 @@ export function GroupedFindings({ findings, resourceById, selection, onFix }: Fi
             description={resource?.repoFullName ?? (resource ? 'No repository linked' : undefined)}
             actions={
               <>
-                {fixable.length > 0 ? (
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Checkbox
-                      aria-label={`Select all fixable findings of ${group[0]?.resourceName ?? 'application'}`}
-                      checked={allSelected}
-                      disabled={blocked}
-                      onCheckedChange={(on) => selection.toggleGroup(group, on === true)}
-                    />
-                    Select fixable
-                  </label>
-                ) : null}
                 {resource ? (
                   <Link to={`/applications/${resource.id}`} className={`${linkClass} text-xs`}>
                     Open
                   </Link>
+                ) : null}
+                {fixable.length > 0 ? (
+                  <Button small onClick={() => onFix(fixable)}>
+                    {`Fix all (${fixable.length})`}
+                  </Button>
                 ) : null}
               </>
             }

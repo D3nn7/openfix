@@ -56,11 +56,33 @@ export const runSchema = z.object({
 });
 export type Run = z.infer<typeof runSchema>;
 
+export const MAX_FINDINGS_PER_RUN = 100;
+
 export const createRunSchema = z.object({
-  findingIds: z.array(z.string()).min(1).max(100),
+  findingIds: z.array(z.string()).min(1).max(MAX_FINDINGS_PER_RUN),
   instructions: z.string().trim().max(4000).optional(),
 });
 export type CreateRunInput = z.infer<typeof createRunSchema>;
+
+export const bulkRunSchema = z.object({
+  findingIds: z.array(z.string()).min(1).max(1000),
+  instructions: z.string().trim().max(4000).optional(),
+});
+export type BulkRunInput = z.infer<typeof bulkRunSchema>;
+
+export const bulkRunResultSchema = z.object({
+  runs: z.array(runSchema),
+  skipped: z.array(
+    z.object({
+      resourceId: z.string(),
+      resourceName: z.string(),
+      findingCount: z.number().int(),
+      reason: z.string(),
+    }),
+  ),
+  deferred: z.number().int(),
+});
+export type BulkRunResult = z.infer<typeof bulkRunResultSchema>;
 
 export const postMessageSchema = z.object({
   text: z.string().trim().min(1).max(8000),
