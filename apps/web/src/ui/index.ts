@@ -1,5 +1,5 @@
 export { AsciiBar } from './AsciiBar';
-export { SeverityBadge, StatusDot, type DotTone } from './Badges';
+export { SeverityBadge, SeverityCounts, StatusDot, severityText, type DotTone } from './Badges';
 export { Button } from './Button';
 export { ConfirmButton } from './ConfirmButton';
 export { Dialog } from './Dialog';

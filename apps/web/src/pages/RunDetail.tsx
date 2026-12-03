@@ -38,10 +38,11 @@ import {
 
 type TabId = 'activity' | 'changes' | 'files';
 
-type EventTone = 'brand' | 'info' | 'success' | 'muted' | 'error';
+type EventTone = 'brand' | 'accent' | 'info' | 'success' | 'muted' | 'error';
 
 const GLYPH_TONE: Record<EventTone, string> = {
   brand: 'text-brand',
+  accent: 'text-link',
   info: 'text-info',
   success: 'text-success',
   muted: 'text-muted-foreground',
@@ -153,7 +154,7 @@ function ActivityRow({ item }: { item: ActivityItem }) {
       return <ToolItem item={item} />;
     case 'status':
       return (
-        <Ev glyph="✻" tone="brand">
+        <Ev glyph="◆" tone="accent">
           <span className="text-muted-foreground">
             {RUN_STATUS_META[item.status].label}
             {item.message ? ` – ${item.message}` : ''}
@@ -199,7 +200,7 @@ function ActivityView({ run, records }: { run: Run; records: RunEventRecord[] })
   };
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <div
         ref={container}
         className="grid max-h-[60vh] min-h-64 content-start gap-2.5 overflow-y-auto rounded-xl border bg-card p-4 font-mono text-[13px] leading-relaxed shadow-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
@@ -267,7 +268,7 @@ const DIFF_LINE: Record<string, string> = {
 function DiffView({ diff }: { diff: RunDiff }) {
   const lines = useMemo(() => parsePatch(diff.patch), [diff.patch]);
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <Panel title={`${diff.files.length} file${diff.files.length === 1 ? '' : 's'} changed`} flush>
         <Table>
           <TableBody>
@@ -380,7 +381,7 @@ function FilesView({ run }: { run: Run }) {
         {file && content.isPending ? <Loading /> : null}
         {file && content.isError ? <ErrorState error={content.error} /> : null}
         {file && content.data ? (
-          <div className="grid gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <div className="truncate font-mono text-xs text-muted-foreground">{file}</div>
             {content.data.binary ? (
               <EmptyState>Binary file.</EmptyState>
@@ -461,7 +462,7 @@ function RunBody({ run, records }: { run: Run; records: RunEventRecord[] }) {
           </>
         }
       >
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-2 font-medium">
               <StatusDot tone={meta.tone} />

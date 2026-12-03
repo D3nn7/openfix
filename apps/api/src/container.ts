@@ -28,6 +28,11 @@ import type { Database } from './platform/db/client';
 import type { FetchFn } from './platform/http/request';
 import { JobQueue } from './platform/jobs/queue';
 import type { Logger } from './platform/logger';
+import {
+  AdvisoryService,
+  OsvAdvisoryLookup,
+  type AdvisoryLookup,
+} from './modules/findings/advisory.service';
 import { SettingsStore } from './platform/settings/settings.store';
 
 export interface ContainerDeps {
@@ -38,6 +43,7 @@ export interface ContainerDeps {
   clock?: Clock;
   fetch?: FetchFn;
   transport?: NotificationTransport;
+  advisoryLookup?: AdvisoryLookup;
   sourceFactories?: Partial<Record<SourceType, SourceFactory>>;
   runtime?: SandboxRuntime;
   git?: GitClient;
@@ -60,6 +66,7 @@ export interface Container {
   github: GithubService;
   sources: SourcesService;
   findings: FindingsService;
+  advisories: AdvisoryService;
   resources: ResourcesService;
   checks: CheckService;
   scheduler: CheckScheduler;
@@ -98,6 +105,12 @@ export function createContainer(deps: ContainerDeps): Container {
   );
   const sources = new SourcesService(db, box, registry);
   const findings = new FindingsService(db, clock);
+  const advisories = new AdvisoryService(
+    findings,
+    deps.advisoryLookup ?? new OsvAdvisoryLookup(fetchFn),
+    clock,
+    logger,
+  );
   const resources = new ResourcesService(db, github);
   const checks = new CheckService(db, clock, logger, sources, findings, notifications);
   const llm = new LlmService(settings, fetchFn);
@@ -157,6 +170,7 @@ export function createContainer(deps: ContainerDeps): Container {
     github,
     sources,
     findings,
+    advisories,
     resources,
     checks,
     scheduler: new CheckScheduler(clock, sources, settings, queue, logger),

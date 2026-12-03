@@ -31,7 +31,7 @@ export function LoginPage() {
       <Banner />
       <Panel title="Sign in" tone="accent">
         <form
-          className="grid gap-4"
+          className="grid grid-cols-1 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             setError(null);

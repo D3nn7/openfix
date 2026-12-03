@@ -39,7 +39,9 @@ export function ConfirmButton({
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle className="font-serif text-xl font-medium">{title}</AlertDialogTitle>
+          <AlertDialogTitle className="text-lg font-semibold tracking-tight">
+            {title}
+          </AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

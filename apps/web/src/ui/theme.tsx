@@ -15,9 +15,9 @@ const STORAGE_KEY = 'openfix-theme';
 function readChoice(): ThemeChoice {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    return stored === 'light' || stored === 'dark' ? stored : 'system';
+    return stored === 'light' || stored === 'system' ? stored : 'dark';
   } catch {
-    return 'system';
+    return 'dark';
   }
 }
 
@@ -42,8 +42,7 @@ export function useTheme(): [ThemeChoice, (choice: ThemeChoice) => void] {
 
   const update = useCallback((next: ThemeChoice) => {
     try {
-      if (next === 'system') localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, next);
+      localStorage.setItem(STORAGE_KEY, next);
     } catch {
       void next;
     }
@@ -53,12 +52,12 @@ export function useTheme(): [ThemeChoice, (choice: ThemeChoice) => void] {
   return [choice, update];
 }
 
-export function ThemeToggle() {
+export function ThemeToggle({ className }: { className?: string }) {
   const [choice, setChoice] = useTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Theme">
+        <Button variant="ghost" size="icon-sm" aria-label="Theme" className={className}>
           <Sun className="size-4 dark:hidden" />
           <Moon className="hidden size-4 dark:block" />
         </Button>

@@ -19,7 +19,7 @@ export function SourceForm({ onCreated }: { onCreated?: () => void }) {
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         create.mutate(

@@ -5,6 +5,7 @@ import {
   type NotificationEvent,
   type NotificationTarget,
 } from '@openfix/shared';
+import { RotateCcw, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTargetActions } from '../api/hooks';
 import { Button, Field, Input, Notice, Textarea, Toggle, useToast } from '../ui';
@@ -23,19 +24,24 @@ function parseUrls(text: string): string[] {
 }
 
 export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
-  const { create, update, testUrls } = useTargetActions();
+  const { create, update, testUrls, test } = useTargetActions();
   const toast = useToast();
   const [name, setName] = useState(initial?.name ?? '');
   const [urlText, setUrlText] = useState('');
   const [events, setEvents] = useState<NotificationEvent[]>(
     initial?.events ?? DEFAULT_ENABLED_EVENTS,
   );
+  const [removed, setRemoved] = useState<number[]>([]);
   const [result, setResult] = useState<DeliveryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const urls = parseUrls(urlText);
-  const needsUrls = !initial;
-  const valid = name.trim() !== '' && (!needsUrls || urls.length > 0) && events.length > 0;
+  const kept = (initial?.urlPreviews.length ?? 0) - removed.length;
+  const valid = name.trim() !== '' && kept + urls.length > 0 && events.length > 0;
+  const toggleRemoved = (index: number): void =>
+    setRemoved((current) =>
+      current.includes(index) ? current.filter((entry) => entry !== index) : [...current, index],
+    );
   const pending = create.isPending || update.isPending;
 
   const toggleEvent = (id: NotificationEvent, on: boolean): void =>
@@ -55,7 +61,12 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
       update.mutate(
         {
           id: initial.id,
-          patch: { name: name.trim(), events, ...(urls.length > 0 ? { urls } : {}) },
+          patch: {
+            name: name.trim(),
+            events,
+            ...(urls.length > 0 ? { addUrls: urls } : {}),
+            ...(removed.length > 0 ? { removeUrlIndexes: removed } : {}),
+          },
         },
         callbacks,
       );
@@ -66,7 +77,7 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -75,25 +86,56 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
       <Field label="Name">
         <Input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
       </Field>
+      {initial ? (
+        <div className="grid grid-cols-1 gap-2">
+          <span className="text-sm font-medium">Stored URLs</span>
+          <ul className="grid gap-1.5">
+            {initial.urlPreviews.map((preview, index) => {
+              const gone = removed.includes(index);
+              return (
+                <li
+                  key={index}
+                  className="flex items-center justify-between gap-3 rounded-md border bg-muted/40 px-3 py-1.5"
+                >
+                  <code
+                    className={`min-w-0 truncate font-mono text-xs ${gone ? 'text-muted-foreground line-through' : ''}`}
+                  >
+                    {preview}
+                  </code>
+                  <Button
+                    small
+                    variant="ghost"
+                    aria-label={gone ? `Keep URL ${index + 1}` : `Remove URL ${index + 1}`}
+                    onClick={() => toggleRemoved(index)}
+                  >
+                    {gone ? <RotateCcw className="size-3.5" /> : <X className="size-3.5" />}
+                    {gone ? 'Undo' : 'Remove'}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            Stored URLs contain tokens, so they are never shown again. Remove one and add a new one
+            to change it.
+          </p>
+        </div>
+      ) : null}
       <Field
-        label="Apprise URLs"
-        hint={
-          initial
-            ? 'Leave empty to keep the stored URLs. One per line.'
-            : 'One per line, e.g. discord://webhook_id/token or mailto://user:pass@gmail.com. Stored encrypted.'
-        }
+        label={initial ? 'Add Apprise URLs' : 'Apprise URLs'}
+        hint="One per line, e.g. discord://webhook_id/token or mailto://user:pass@gmail.com. Stored encrypted."
       >
         <Textarea
           value={urlText}
           rows={3}
-          placeholder={initial ? initial.urlPreviews.join('\n') : 'discord://webhook_id/token'}
+          placeholder="discord://webhook_id/token"
           onChange={(event) => {
             setUrlText(event.target.value);
             setResult(null);
           }}
         />
       </Field>
-      <fieldset className="grid gap-3">
+      <fieldset className="grid grid-cols-1 gap-3">
         <legend className="mb-1 text-sm font-medium">Events</legend>
         {NOTIFICATION_EVENTS.map((entry) => (
           <div key={entry.id}>
@@ -113,11 +155,15 @@ export function TargetForm({ initial, onDone, onCancel }: TargetFormProps) {
       {error ? <Notice tone="error">{error}</Notice> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          loading={testUrls.isPending}
-          disabled={urls.length === 0}
-          onClick={() => testUrls.mutate(urls, { onSuccess: setResult })}
+          loading={testUrls.isPending || test.isPending}
+          disabled={urls.length === 0 && !initial}
+          onClick={() =>
+            urls.length > 0 || !initial
+              ? testUrls.mutate(urls, { onSuccess: setResult })
+              : test.mutate(initial.id, { onSuccess: setResult })
+          }
         >
-          Send test
+          {urls.length === 0 && initial ? 'Test stored URLs' : 'Send test'}
         </Button>
         <Button type="submit" variant="primary" loading={pending} disabled={!valid}>
           {initial ? 'Save' : 'Add target'}

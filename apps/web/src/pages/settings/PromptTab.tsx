@@ -12,7 +12,7 @@ function PromptForm({ initial }: { initial: string }) {
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(promptSchema, { systemPrompt: text });

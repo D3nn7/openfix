@@ -68,7 +68,7 @@ export function GithubPanel() {
     <QueryBoundary query={query}>
       {query.data && !query.data.configured ? (
         <Panel title="GitHub App">
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <p className="text-sm">
               OpenFix pushes branches and opens pull requests through a GitHub App that you own. The
               app is created on GitHub with one click, using a manifest with minimal permissions
@@ -117,7 +117,7 @@ export function GithubPanel() {
             </>
           }
         >
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <div className="flex items-center gap-2 text-sm">
               <Check className="size-4 text-success" aria-hidden="true" />
               <a

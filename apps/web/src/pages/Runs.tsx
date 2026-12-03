@@ -27,7 +27,7 @@ export function RunsPage() {
           {rows.length === 0 ? (
             <EmptyState>
               No fix runs yet. Start one from{' '}
-              <Link to="/findings" className="text-primary underline-offset-4 hover:underline">
+              <Link to="/findings" className="text-link underline-offset-4 hover:underline">
                 Findings
               </Link>
               .
@@ -87,7 +87,7 @@ export function RunsPage() {
                             href={run.prUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-primary underline-offset-4 hover:underline"
+                            className="text-link underline-offset-4 hover:underline"
                             onClick={(event) => event.stopPropagation()}
                           >
                             #{run.prNumber}

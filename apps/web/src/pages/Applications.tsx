@@ -1,169 +1,193 @@
-import { Check } from 'lucide-react';
-import { useState } from 'react';
+import type { Finding, Resource, Run } from '@openfix/shared';
+import { AppWindow, Check, Database, GitBranch, Layers, ShieldOff } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Card } from '@/components/ui/card';
+import { buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { useFindings, useResources, useRuns } from '../api/hooks';
+import { RESOURCE_KIND_LABEL, countBySeverity, statusTone } from '../lib/resource';
+import { RUN_STATUS_META, relativeTime } from '../lib/format';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { useResourceActions, useResources } from '../api/hooks';
-import { relativeTime } from '../lib/format';
-import {
-  Button,
-  Dialog,
   EmptyState,
   Field,
   Input,
   PageHead,
-  Panel,
   QueryBoundary,
-  Toggle,
+  Select,
+  SeverityCounts,
+  StatusDot,
 } from '../ui';
-import type { Resource } from '@openfix/shared';
 
-function ExcludeDialog({ resource, onClose }: { resource: Resource; onClose: () => void }) {
-  const update = useResourceActions();
-  const [reason, setReason] = useState(resource.excludeReason ?? '');
-  return (
-    <Dialog title={`Exclude ${resource.name}`} onClose={onClose}>
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          update.mutate(
-            { id: resource.id, excluded: true, excludeReason: reason.trim() || null },
-            { onSuccess: onClose },
-          );
-        }}
-      >
-        <p className="text-sm text-muted-foreground">
-          Excluded applications are still checked and listed, but never notified about or fixed.
-        </p>
-        <Field label="Reason (optional)">
-          <Input
-            value={reason}
-            maxLength={300}
-            placeholder="e.g. third-party image"
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={update.isPending}>
-            Exclude
-          </Button>
-        </div>
-      </form>
-    </Dialog>
-  );
+const KIND_ICON = { application: AppWindow, service: Layers, database: Database } as const;
+
+type Filter = 'all' | 'findings' | 'fixable' | 'excluded';
+
+function matches(filter: Filter, resource: Resource): boolean {
+  switch (filter) {
+    case 'findings':
+      return resource.openFindings > 0;
+    case 'fixable':
+      return resource.fixable && !resource.excluded;
+    case 'excluded':
+      return resource.excluded;
+    default:
+      return true;
+  }
 }
 
 export function ApplicationsPage() {
   const resources = useResources();
-  const update = useResourceActions();
-  const [filter, setFilter] = useState('');
-  const [excluding, setExcluding] = useState<Resource | null>(null);
+  const findings = useFindings({ status: 'open', limit: 500 });
+  const runs = useRuns();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
 
-  const rows = (resources.data ?? []).filter((resource) =>
-    `${resource.name} ${resource.repoFullName ?? ''}`.toLowerCase().includes(filter.toLowerCase()),
-  );
+  const severityByResource = useMemo(() => {
+    const groups = new Map<string, Finding[]>();
+    for (const finding of findings.data ?? []) {
+      groups.set(finding.resourceId, [...(groups.get(finding.resourceId) ?? []), finding]);
+    }
+    return new Map([...groups].map(([id, list]) => [id, countBySeverity(list)]));
+  }, [findings.data]);
+
+  const lastRunByResource = useMemo(() => {
+    const latest = new Map<string, Run>();
+    for (const run of runs.data ?? [])
+      if (!latest.has(run.resourceId)) latest.set(run.resourceId, run);
+    return latest;
+  }, [runs.data]);
+
+  const rows = (resources.data ?? [])
+    .filter((resource) => matches(filter, resource))
+    .filter((resource) =>
+      `${resource.name} ${resource.repoFullName ?? ''}`.toLowerCase().includes(query.toLowerCase()),
+    )
+    .sort((a, b) => b.openFindings - a.openFindings || a.name.localeCompare(b.name));
 
   return (
     <>
       <PageHead
         title="Applications"
-        sub="Everything your sources discovered. Exclude what OpenFix must not touch."
+        sub="Everything your sources discovered. Open one for findings, runs and exclusion."
       />
-      <div className="max-w-sm">
-        <Field label="Filter">
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]">
+        <Field label="Search">
           <Input
-            value={filter}
+            value={query}
             placeholder="name or repository"
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
           />
         </Field>
+        <Field label="Show">
+          <Select value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
+            <option value="all">All</option>
+            <option value="findings">With open findings</option>
+            <option value="fixable">Ready to fix</option>
+            <option value="excluded">Excluded</option>
+          </Select>
+        </Field>
       </div>
-      <Panel title={`${rows.length} resource${rows.length === 1 ? '' : 's'}`} flush>
-        <QueryBoundary query={resources}>
-          {rows.length === 0 ? (
-            <EmptyState>
-              {(resources.data ?? []).length === 0
-                ? 'Nothing discovered yet. Connect a source and run a check.'
-                : 'No match.'}
-            </EmptyState>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-5">Name</TableHead>
-                  <TableHead>Repository</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Open</TableHead>
-                  <TableHead>Fixing</TableHead>
-                  <TableHead className="pr-5">Excluded</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((resource) => (
-                  <TableRow key={resource.id}>
-                    <TableCell className="pl-5 whitespace-normal">
-                      <span className="font-medium">{resource.name}</span>
-                      <div className="text-xs text-muted-foreground">
-                        {resource.kind} · {resource.sourceName} · seen{' '}
-                        {relativeTime(resource.lastSeenAt)}
-                      </div>
-                    </TableCell>
-                    <TableCell className="whitespace-normal">
-                      {resource.repoFullName ?? <span className="text-muted-foreground">–</span>}
-                      {resource.gitBranch ? (
-                        <div className="font-mono text-xs text-muted-foreground">
-                          {resource.gitBranch}
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{resource.status}</TableCell>
-                    <TableCell className="tabular-nums">{resource.openFindings}</TableCell>
-                    <TableCell className="whitespace-normal">
-                      {resource.fixable ? (
-                        <span className="inline-flex items-center gap-1 text-success">
-                          <Check className="size-4" /> ready
+      <QueryBoundary query={resources}>
+        {rows.length === 0 ? (
+          <EmptyState>
+            {(resources.data ?? []).length === 0
+              ? 'Nothing discovered yet. Connect a source and run a check.'
+              : 'No application matches.'}
+          </EmptyState>
+        ) : (
+          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {rows.map((resource) => {
+              const Icon = KIND_ICON[resource.kind];
+              const counts = severityByResource.get(resource.id) ?? {};
+              const lastRun = lastRunByResource.get(resource.id);
+              return (
+                <li key={resource.id} className="min-w-0">
+                  <Card
+                    className={cn(
+                      'h-full gap-4 p-5 shadow-none transition-colors hover:border-primary/50',
+                      resource.excluded && 'opacity-75',
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                          <Icon className="size-[18px]" aria-hidden="true" />
                         </span>
+                        <div className="min-w-0">
+                          <h2 className="truncate text-base font-semibold">{resource.name}</h2>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {RESOURCE_KIND_LABEL[resource.kind]} · {resource.sourceName}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                        <StatusDot tone={statusTone(resource.status)} />
+                        {resource.status}
+                      </span>
+                    </div>
+
+                    {resource.repoFullName ? (
+                      <p className="flex items-center gap-1.5">
+                        <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 truncate font-mono text-xs">
+                          {resource.repoFullName}
+                          {resource.gitBranch ? `@${resource.gitBranch}` : ''}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No repository linked</p>
+                    )}
+
+                    <div className="grid min-h-7 content-center gap-2">
+                      {resource.openFindings > 0 ? (
+                        <SeverityCounts counts={counts} />
                       ) : (
-                        <span className="text-muted-foreground">{resource.fixableReason}</span>
+                        <p className="flex items-center gap-1.5 text-sm text-success">
+                          <Check className="size-4" aria-hidden="true" /> No open findings
+                        </p>
                       )}
-                    </TableCell>
-                    <TableCell className="pr-5">
-                      <Toggle
-                        aria-label={`Exclude ${resource.name}`}
-                        checked={resource.excluded}
-                        onChange={(on) =>
-                          on
-                            ? setExcluding(resource)
-                            : update.mutate({
-                                id: resource.id,
-                                excluded: false,
-                                excludeReason: null,
-                              })
-                        }
-                        label={
-                          resource.excluded && resource.excludeReason ? (
-                            <span className="text-xs text-muted-foreground">
-                              {resource.excludeReason}
-                            </span>
-                          ) : null
-                        }
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </QueryBoundary>
-      </Panel>
-      {excluding ? <ExcludeDialog resource={excluding} onClose={() => setExcluding(null)} /> : null}
+                      {lastRun ? (
+                        <Link
+                          to={`/runs/${lastRun.id}`}
+                          className="inline-flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          <StatusDot tone={RUN_STATUS_META[lastRun.status].tone} />
+                          Run {RUN_STATUS_META[lastRun.status].label} ·{' '}
+                          {relativeTime(lastRun.createdAt)}
+                        </Link>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3">
+                      {resource.excluded ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <ShieldOff className="size-3.5" aria-hidden="true" /> Excluded
+                        </span>
+                      ) : resource.fixable ? (
+                        <span className="text-xs font-medium text-success">Ready to fix</span>
+                      ) : (
+                        <span
+                          className="text-xs text-muted-foreground"
+                          title={resource.fixableReason ?? undefined}
+                        >
+                          Not fixable
+                        </span>
+                      )}
+                      <Link
+                        to={`/applications/${resource.id}`}
+                        className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                      >
+                        Details
+                      </Link>
+                    </div>
+                  </Card>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </QueryBoundary>
     </>
   );
 }

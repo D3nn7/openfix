@@ -32,7 +32,7 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(autofixSchema, {
@@ -118,7 +118,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(fixSchema, {

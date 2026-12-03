@@ -16,7 +16,7 @@ export function AccountTab() {
   return (
     <Panel title="Account">
       <form
-        className="grid gap-4"
+        className="grid grid-cols-1 gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           const checked = validate(passwordSchema, next);

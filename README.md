@@ -11,7 +11,7 @@ Autonomous, AI-assisted code fixing. OpenFix collects problems from your infrast
 - **Auto-fix** – off by default; severity threshold, concurrency and daily limits.
 - **GitHub App** – created through the manifest flow in the UI, pull requests by default (can be switched to manual approval).
 - **Exclusions** – exclude applications/deployments from fixing (e.g. third-party apps).
-- **UI** – Claude.ai-style interface (shadcn/ui, light and dark theme, ASCII and subtle animation as accents, keyboard navigation `g d`, `g f`, …).
+- **UI** – flat, angular dark-violet interface with a mint accent (shadcn/ui, light variant, AA contrast, ASCII and subtle animation as accents, keyboard navigation `g d`, `g f`, …). Findings are grouped and filterable per application and link to NVD, CVE.org, OSV and GitHub advisories with details from OSV; applications are cards with a detail view.
 
 ## Architecture
 

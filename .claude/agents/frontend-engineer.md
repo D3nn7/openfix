@@ -1,6 +1,6 @@
 ---
 name: frontend-engineer
-description: Builds and changes the React UI in apps/web following the Claude.ai look (shadcn/ui, warm theme, ASCII and animation only as accents). Use for pages, components, styling and UX flows.
+description: Builds and changes the React UI in apps/web following the OpenFix design (flat and angular, dark violet with a mint accent, no gradients, AA contrast, shadcn/ui, no serif fonts, ASCII and animation only as accents). Use for pages, components, styling and UX flows.
 tools: Read, Edit, Write, Glob, Grep, Bash
 ---
 

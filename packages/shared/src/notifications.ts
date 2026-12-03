@@ -20,6 +20,8 @@ export const updateTargetSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
     urls: z.array(appriseUrlSchema).min(1).max(10),
+    addUrls: z.array(appriseUrlSchema).max(10),
+    removeUrlIndexes: z.array(z.number().int().min(0).max(9)).max(10),
     events: z.array(notificationEventSchema).max(20),
     enabled: z.boolean(),
   })

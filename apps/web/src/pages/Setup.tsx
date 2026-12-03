@@ -56,7 +56,7 @@ function AdminStep() {
   return (
     <Panel title="Create the admin account" tone="accent">
       <form
-        className="grid gap-4"
+        className="grid grid-cols-1 gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -109,7 +109,7 @@ function SourceStep({ next }: { next: () => void }) {
   const sources = useSources();
   return (
     <Panel title="Connect Coolify" tone="accent">
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <p className="text-sm text-muted-foreground">
           OpenFix reads deployments, health and vulnerabilities through the Coolify API. At least
           one source is required. More sources (SonarCloud, SonarQube) will follow.
@@ -134,7 +134,7 @@ function NotificationStep({ next }: { next: () => void }) {
   const targets = useTargets();
   return (
     <Panel title="Notifications" tone="accent">
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <p className="text-sm text-muted-foreground">
           Alerts are delivered through the bundled Apprise service. Any Apprise URL works (Discord,
           Slack, Telegram, email, …).
@@ -159,7 +159,7 @@ function LlmStep({ next }: { next: () => void }) {
     <Panel title="LLM for fixes" tone="accent">
       <QueryBoundary query={llm}>
         {llm.data ? (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <p className="text-sm text-muted-foreground">
               The model that writes the fixes inside the sandbox. Auto-fix is off by default, so
               nothing runs without you.
@@ -229,7 +229,7 @@ export function SetupPage() {
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'grid size-5 place-items-center rounded-full border text-[11px]',
+                    'grid size-5 place-items-center rounded-sm border text-[11px]',
                     complete && 'border-success bg-success/10 text-success',
                     current && !complete && 'border-brand bg-brand/10 text-brand',
                   )}
@@ -249,7 +249,7 @@ export function SetupPage() {
       ) : null}
       {me.data && step === 'llm' ? <LlmStep next={() => advance('llm')} /> : null}
       {me.data && step === 'github' ? (
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <GithubPanel />
           <div>
             <Button onClick={() => advance('github')}>
@@ -260,7 +260,7 @@ export function SetupPage() {
       ) : null}
       {me.data && step === 'done' ? (
         <Panel title="All set" tone="accent">
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <ul className="grid gap-2 text-sm">
               {STEPS.map((entry) => (
                 <li key={entry.id} className="flex items-center gap-2">

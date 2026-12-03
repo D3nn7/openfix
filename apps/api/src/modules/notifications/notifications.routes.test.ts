@@ -127,6 +127,31 @@ describe('notification routes and delivery', () => {
     expect((await call('DELETE', `/api/notification-targets/${target.id}`)).statusCode).toBe(404);
   });
 
+  it('adds and removes single urls without exposing the stored ones', async () => {
+    const target = await createTarget();
+    const added = (
+      await call('PATCH', `/api/notification-targets/${target.id}`, {
+        addUrls: ['mailto://user:pass@example.com'],
+      })
+    ).json();
+    expect(added.urlPreviews).toEqual(['slack://•••', 'mailto://•••@example.com']);
+    expect(JSON.stringify(added)).not.toContain('pass');
+
+    const removed = (
+      await call('PATCH', `/api/notification-targets/${target.id}`, { removeUrlIndexes: [0] })
+    ).json();
+    expect(removed.urlPreviews).toEqual(['mailto://•••@example.com']);
+
+    const empty = await call('PATCH', `/api/notification-targets/${target.id}`, {
+      removeUrlIndexes: [0],
+    });
+    expect(empty.statusCode).toBe(400);
+    const unknown = await call('PATCH', `/api/notification-targets/${target.id}`, {
+      removeUrlIndexes: [5],
+    });
+    expect(unknown.statusCode).toBe(400);
+  });
+
   it('tests raw urls before saving', async () => {
     const response = await call('POST', '/api/notification-targets/test', {
       urls: ['mailto://user:pass@example.com'],

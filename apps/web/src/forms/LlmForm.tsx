@@ -40,7 +40,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
 
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         const checked = validate(llmInputSchema, input());

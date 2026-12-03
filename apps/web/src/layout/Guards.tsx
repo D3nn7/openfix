@@ -6,7 +6,9 @@ import { ErrorState, Loading } from '../ui';
 export function CenterMessage({ children, wide }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className="grid min-h-svh place-items-center px-4 py-10">
-      <div className={`grid w-full animate-rise gap-6 ${wide ? 'max-w-xl' : 'max-w-md'}`}>
+      <div
+        className={`grid w-full animate-rise grid-cols-1 gap-6 ${wide ? 'max-w-xl' : 'max-w-md'}`}
+      >
         {children}
       </div>
     </div>

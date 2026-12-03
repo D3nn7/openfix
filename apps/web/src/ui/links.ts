@@ -1,1 +1,1 @@
-export const linkClass = 'text-primary underline-offset-4 hover:underline';
+export const linkClass = 'text-link underline-offset-4 hover:underline';

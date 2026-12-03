@@ -4,83 +4,84 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.75rem;
-  --background: #faf9f5;
-  --foreground: #141413;
+  --radius: 0.25rem;
+  --background: #f6f5fa;
+  --foreground: #1c1530;
   --card: #ffffff;
-  --card-foreground: #141413;
+  --card-foreground: #1c1530;
   --popover: #ffffff;
-  --popover-foreground: #141413;
-  --primary: #b4573a;
+  --popover-foreground: #1c1530;
+  --primary: #5b4bd1;
   --primary-foreground: #ffffff;
-  --secondary: #f0eee6;
-  --secondary-foreground: #3d3929;
-  --muted: #f0eee6;
-  --muted-foreground: #6b6a65;
-  --accent: #efede4;
-  --accent-foreground: #141413;
-  --destructive: #b53333;
-  --border: #e6e3d8;
-  --input: #d9d6c9;
-  --ring: #c6613f;
-  --brand: #d97757;
-  --high: #b4530a;
-  --success: #3b7549;
-  --warning: #8f5f12;
-  --info: #44627f;
-  --sidebar: #f4f2ea;
-  --sidebar-foreground: #3d3929;
-  --sidebar-primary: #b4573a;
+  --secondary: #eeecf4;
+  --secondary-foreground: #2a1f3d;
+  --muted: #eeecf4;
+  --muted-foreground: #5f5870;
+  --accent: #ebe8f7;
+  --accent-foreground: #1c1530;
+  --destructive: #c0243c;
+  --border: #e2dfeb;
+  --input: #8d869e;
+  --ring: #6c5fc7;
+  --brand: #0a766a;
+  --link: #4f3fc2;
+  --high: #b8500a;
+  --success: #117a50;
+  --warning: #85600a;
+  --info: #1a5fc0;
+  --sidebar: #1d1127;
+  --sidebar-foreground: #e6dff0;
+  --sidebar-primary: #7a6af0;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e9e6db;
-  --sidebar-accent-foreground: #141413;
-  --sidebar-border: #e6e3d8;
-  --sidebar-ring: #c6613f;
+  --sidebar-accent: #34264a;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #3a2c52;
+  --sidebar-ring: #9f90ff;
 }
 
 .dark {
-  --background: #262624;
-  --foreground: #faf9f5;
-  --card: #2f2f2d;
-  --card-foreground: #faf9f5;
-  --popover: #30302e;
-  --popover-foreground: #faf9f5;
-  --primary: #d97757;
-  --primary-foreground: #1f1e1d;
-  --secondary: #353533;
-  --secondary-foreground: #faf9f5;
-  --muted: #333331;
-  --muted-foreground: #a8a69e;
-  --accent: #3a3a37;
-  --accent-foreground: #faf9f5;
-  --destructive: #e5766d;
-  --border: #42413d;
-  --input: #4a4945;
-  --ring: #d97757;
-  --brand: #d97757;
-  --high: #f0a35e;
-  --success: #7fb88c;
-  --warning: #e0b45a;
-  --info: #8fb0d4;
-  --sidebar: #1f1e1d;
-  --sidebar-foreground: #e8e6dc;
-  --sidebar-primary: #d97757;
-  --sidebar-primary-foreground: #1f1e1d;
-  --sidebar-accent: #2d2c2a;
-  --sidebar-accent-foreground: #faf9f5;
-  --sidebar-border: #34332f;
-  --sidebar-ring: #d97757;
+  --background: #1a1224;
+  --foreground: #f6f1ea;
+  --card: #241b31;
+  --card-foreground: #f6f1ea;
+  --popover: #2b213a;
+  --popover-foreground: #f6f1ea;
+  --primary: #705fe6;
+  --primary-foreground: #ffffff;
+  --secondary: #2c2239;
+  --secondary-foreground: #f6f1ea;
+  --muted: #2c2239;
+  --muted-foreground: #bfb4cf;
+  --accent: #33283f;
+  --accent-foreground: #f6f1ea;
+  --destructive: #ff6f8e;
+  --border: #3d3050;
+  --input: #7d7090;
+  --ring: #9f90ff;
+  --brand: #4fd6c0;
+  --link: #b4a8ff;
+  --high: #ff9a5c;
+  --success: #5be0a8;
+  --warning: #e9c46a;
+  --info: #72b7ff;
+  --sidebar: #130c1c;
+  --sidebar-foreground: #e6dff0;
+  --sidebar-primary: #8a7cf5;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2c2140;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #2a1f3a;
+  --sidebar-ring: #9f90ff;
 }
 
 @theme inline {
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-serif: 'Source Serif 4 Variable', 'Iowan Old Style', Georgia, serif;
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: 0.125rem;
+  --radius-md: var(--radius);
+  --radius-lg: 0.375rem;
+  --radius-xl: 0.375rem;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -101,6 +102,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-brand: var(--brand);
+  --color-link: var(--link);
   --color-high: var(--high);
   --color-success: var(--success);
   --color-warning: var(--warning);
@@ -158,9 +160,6 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings:
-      'cv11' 1,
-      'ss01' 1;
   }
   ::selection {
     background: color-mix(in oklab, var(--brand) 35%, transparent);

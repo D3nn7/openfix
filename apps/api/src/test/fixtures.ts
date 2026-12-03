@@ -8,6 +8,7 @@ export const FIXTURE_REPO = 'acme/shop';
 export async function seedVulnerability(
   ctx: TestApp,
   repoFullName: string | null = FIXTURE_REPO,
+  details: Record<string, unknown> = {},
 ): Promise<{ findingId: string; resourceId: string }> {
   const [source] = await ctx.handle.db
     .insert(sources)
@@ -27,7 +28,7 @@ export async function seedVulnerability(
         severity: 'high',
         title: 'lodash prototype pollution',
         summary: 'Upgrade lodash',
-        details: {},
+        details,
       },
     ],
     coverage: { vulnerability: ['shop'] },

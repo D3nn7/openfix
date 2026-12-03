@@ -1,6 +1,7 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { RequireAuth } from './layout/Guards';
 import { Shell } from './layout/Shell';
+import { ApplicationDetailPage } from './pages/ApplicationDetail';
 import { ApplicationsPage } from './pages/Applications';
 import { DashboardPage } from './pages/Dashboard';
 import { FindingsPage } from './pages/Findings';
@@ -16,7 +17,7 @@ function NotFound() {
   return (
     <>
       <PageHead title="Not found" sub="This page does not exist." />
-      <Link to="/dashboard" className="text-primary underline-offset-4 hover:underline">
+      <Link to="/dashboard" className="text-link underline-offset-4 hover:underline">
         Back to the dashboard
       </Link>
     </>
@@ -39,6 +40,7 @@ export function App() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="findings" element={<FindingsPage />} />
         <Route path="applications" element={<ApplicationsPage />} />
+        <Route path="applications/:id" element={<ApplicationDetailPage />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:id" element={<RunDetailPage />} />
         <Route path="notifications" element={<NotificationsPage />} />

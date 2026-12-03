@@ -7,7 +7,7 @@ import { Spinner } from './Spinner';
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
-    <div className="flex animate-rise items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+    <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
       <Spinner label={label} /> {label}…
     </div>
   );
@@ -17,7 +17,7 @@ const EMPTY_ART = ['╭─────────╮', '│  > ', '╰───
 
 export function EmptyState({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex animate-rise flex-col items-center gap-3 px-4 py-10 text-center">
+    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
       <pre aria-hidden="true" className="font-mono text-xs leading-tight text-muted-foreground/60">
         {EMPTY_ART[0]}
         {'\n'}

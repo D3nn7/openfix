@@ -24,7 +24,7 @@ export function Panel({
   return (
     <Card
       className={cn(
-        'animate-rise gap-0 overflow-hidden py-0 shadow-xs',
+        'gap-0 overflow-hidden py-0 shadow-xs',
         tone === 'accent' && 'border-brand/40',
         tone === 'error' && 'border-destructive/40',
         className,

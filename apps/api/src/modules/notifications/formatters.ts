@@ -123,8 +123,10 @@ export function formatNotification(
 }
 
 export function previewUrl(url: string): string {
-  const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url);
-  return match ? `${match[1]?.toLowerCase()}://•••` : '•••';
+  const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(url);
+  if (!match) return '•••';
+  const host = /@([^/@\s?#]+)(?:[/?#]|$)/.exec(match[2] ?? '')?.[1];
+  return `${match[1]?.toLowerCase()}://•••${host ? `@${host}` : ''}`;
 }
 
 export const TEST_NOTIFICATION: FormattedNotification = {

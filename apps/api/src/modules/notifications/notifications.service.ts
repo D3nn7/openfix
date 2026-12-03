@@ -10,7 +10,7 @@ import { desc, eq } from 'drizzle-orm';
 import type { SecretBox } from '../../platform/crypto/secretbox';
 import type { Database } from '../../platform/db/client';
 import { notificationLog, notificationTargets } from '../../platform/db/schema';
-import { errorMessage, notFound } from '../../platform/errors';
+import { badRequest, errorMessage, notFound } from '../../platform/errors';
 import type { Logger } from '../../platform/logger';
 import type { NotificationTransport } from './apprise.client';
 import {
@@ -59,19 +59,34 @@ export class NotificationService implements NotificationEmitter {
   }
 
   async update(id: string, input: UpdateTargetInput): Promise<NotificationTarget> {
-    await this.getRow(id);
+    const existing = await this.getRow(id);
     const patch: Partial<typeof notificationTargets.$inferInsert> = {};
     if (input.name !== undefined) patch.name = input.name;
     if (input.enabled !== undefined) patch.enabled = input.enabled;
     if (input.events !== undefined) patch.events = input.events;
-    if (input.urls !== undefined) {
-      patch.secretUrls = this.box.seal(JSON.stringify(input.urls));
-      patch.urlPreviews = input.urls.map(previewUrl);
+    const urls = this.nextUrls(existing, input);
+    if (urls) {
+      patch.secretUrls = this.box.seal(JSON.stringify(urls));
+      patch.urlPreviews = urls.map(previewUrl);
     }
     if (Object.keys(patch).length > 0) {
       await this.db.update(notificationTargets).set(patch).where(eq(notificationTargets.id, id));
     }
     return toDto(await this.getRow(id));
+  }
+
+  private nextUrls(existing: TargetRow, input: UpdateTargetInput): string[] | null {
+    if (input.urls !== undefined) return input.urls;
+    if (input.addUrls === undefined && input.removeUrlIndexes === undefined) return null;
+    const stored = JSON.parse(this.box.open(existing.secretUrls)) as string[];
+    const removed = new Set(input.removeUrlIndexes ?? []);
+    if ([...removed].some((index) => index >= stored.length)) {
+      throw badRequest('Unknown URL index');
+    }
+    const next = [...stored.filter((_, index) => !removed.has(index)), ...(input.addUrls ?? [])];
+    if (next.length === 0) throw badRequest('A target needs at least one URL');
+    if (next.length > 10) throw badRequest('A target can have at most 10 URLs');
+    return next;
   }
 
   async remove(id: string): Promise<void> {

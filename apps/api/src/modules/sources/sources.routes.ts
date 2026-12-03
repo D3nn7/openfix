@@ -1,4 +1,5 @@
 import {
+  advisorySchema,
   createSourceSchema,
   findingQuerySchema,
   findingSchema,
@@ -20,7 +21,7 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
   app,
   { container },
 ) => {
-  const { sources, scheduler, resources, findings } = container;
+  const { sources, scheduler, resources, findings, advisories } = container;
 
   app.get('/api/sources', { schema: { response: { 200: z.array(sourceSchema) } } }, () =>
     sources.list(),
@@ -86,6 +87,12 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
     '/api/findings/:id',
     { schema: { params: idParams, response: { 200: findingSchema } } },
     (request) => findings.get(request.params.id),
+  );
+
+  app.get(
+    '/api/findings/:id/advisory',
+    { schema: { params: idParams, response: { 200: advisorySchema.nullable() } } },
+    (request) => advisories.forFinding(request.params.id),
   );
 
   app.post(

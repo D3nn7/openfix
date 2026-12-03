@@ -1,4 +1,5 @@
 import { SEVERITIES, type Severity } from '@openfix/shared';
+import { Activity, Bug, Clock, Package } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { useDashboard, useHealth, useSourceActions, useSources } from '../api/hooks';
@@ -15,6 +16,7 @@ import {
   Stat,
   StatGrid,
   StatusDot,
+  severityText,
   useToast,
   type DotTone,
 } from '../ui';
@@ -77,15 +79,17 @@ export function DashboardPage() {
             ) : null}
             <StatGrid>
               <Stat
+                icon={Bug}
                 value={severities.reduce((sum, severity) => sum + (counts[severity] ?? 0), 0)}
                 label="open findings"
               />
               <Stat
+                icon={Package}
                 value={dashboard.data.resources.total}
                 label={`applications (${dashboard.data.resources.excluded} excluded)`}
               />
-              <Stat value={dashboard.data.runs.active} label="fix runs active" />
-              <Stat value={dashboard.data.runs.last24h} label="runs in 24h" />
+              <Stat icon={Activity} value={dashboard.data.runs.active} label="fix runs active" />
+              <Stat icon={Clock} value={dashboard.data.runs.last24h} label="runs in 24h" />
             </StatGrid>
             <div className="grid gap-6 lg:grid-cols-2">
               <Panel title="Open findings">
@@ -95,7 +99,7 @@ export function DashboardPage() {
                     return (
                       <li key={severity} className="flex items-center gap-3">
                         <SeverityBadge severity={severity} />
-                        <AsciiBar value={value} max={max} />
+                        <AsciiBar value={value} max={max} tone={severityText[severity]} />
                         <span className="text-sm tabular-nums">{value}</span>
                       </li>
                     );

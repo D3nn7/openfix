@@ -42,7 +42,7 @@ export function Field({ label, hint, error, children }: FieldProps) {
     <FieldContext.Provider
       value={{ id, describedBy: describedBy || undefined, invalid: Boolean(error) }}
     >
-      <ShadField data-invalid={error ? true : undefined} className="gap-1.5">
+      <ShadField data-invalid={error ? true : undefined} className="min-w-0 gap-1.5">
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {children}
         {hint ? <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription> : null}
@@ -90,5 +90,12 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
 }
 
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <ShadTextarea spellCheck={false} {...useFieldProps()} {...props} />;
+  return (
+    <ShadTextarea
+      spellCheck={false}
+      {...useFieldProps()}
+      {...props}
+      className={cn('field-sizing-fixed min-w-0 break-all', props.className)}
+    />
+  );
 }

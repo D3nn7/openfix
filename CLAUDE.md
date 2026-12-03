@@ -6,7 +6,7 @@ Autonomous, AI-assisted code fix platform. Collects problems (Coolify deployment
 
 - `packages/shared` – zod contracts shared by API and web (single source of truth for DTOs, enums, event catalog)
 - `apps/api` – Fastify API, scheduler and job worker (same code base, role selected via `OPENFIX_ROLE=api|worker|all`)
-- `apps/web` – React + Vite UI (Claude.ai look with shadcn/ui and Tailwind; ASCII and animation as accents)
+- `apps/web` – React + Vite UI (own flat, angular design: dark violet with a mint accent, no gradients, shadcn/ui and Tailwind; ASCII and animation as accents)
 - `docker/` – Dockerfiles; `docker-compose.yml` (standalone), `docker-compose.coolify.yml` (Coolify)
 
 ## Conventions

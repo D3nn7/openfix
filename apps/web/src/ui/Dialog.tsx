@@ -22,10 +22,10 @@ export function Dialog({ title, onClose, children }: DialogProps) {
     >
       <DialogContent
         aria-describedby={undefined}
-        className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
+        className="max-h-[90vh] overflow-y-auto sm:max-w-lg [&>*]:min-w-0"
       >
         <DialogHeader>
-          <DialogTitle className="font-serif text-xl font-medium">{title}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold tracking-tight">{title}</DialogTitle>
         </DialogHeader>
         {children}
       </DialogContent>

@@ -1,4 +1,5 @@
 import {
+  advisorySchema,
   autofixSchema,
   componentStatusSchema,
   createRunSchema,
@@ -52,6 +53,7 @@ export const keys = {
   dashboard: ['dashboard'] as const,
   health: ['health'] as const,
   findings: (query: Partial<FindingQuery>) => ['findings', query] as const,
+  advisory: (id: string) => ['findings', id, 'advisory'] as const,
   resources: ['resources'] as const,
   sources: ['sources'] as const,
   runs: ['runs'] as const,
@@ -124,6 +126,15 @@ export function useFindings(query: Partial<FindingQuery>) {
     refetchInterval: 30_000,
   });
 }
+
+export const useAdvisory = (findingId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: keys.advisory(findingId),
+    queryFn: () => get(`/api/findings/${findingId}/advisory`, advisorySchema.nullable()),
+    enabled,
+    retry: false,
+    staleTime: 60 * 60 * 1000,
+  });
 
 export const useResources = () =>
   useQuery({
