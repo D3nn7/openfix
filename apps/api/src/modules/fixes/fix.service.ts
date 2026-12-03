@@ -708,12 +708,29 @@ export class FixService {
   }
 }
 
+/**
+ * macOS bsdtar stores extended attributes (for example `com.apple.provenance`) as PAX records, and
+ * the Docker daemon on Linux fails to apply them ("lsetxattr ... operation not supported").
+ */
+export function tarArguments(dir: string): string[] {
+  return [
+    '-C',
+    dir,
+    '--no-xattrs',
+    '--owner=1000',
+    '--group=1000',
+    '--numeric-owner',
+    '-cf',
+    '-',
+    '.',
+  ];
+}
+
 export function tarDirectory(dir: string): Readable {
-  const tar = spawn(
-    'tar',
-    ['-C', dir, '--owner=1000', '--group=1000', '--numeric-owner', '-cf', '-', '.'],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+  const tar = spawn('tar', tarArguments(dir), {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
   const out = new PassThrough();
   const stderr: Buffer[] = [];
   tar.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));

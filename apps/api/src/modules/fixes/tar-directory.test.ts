@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { tarDirectory } from './fix.service';
+import { tarArguments, tarDirectory } from './fix.service';
 
 function extract(archive: NodeJS.ReadableStream, target: string): Promise<number | null> {
   return new Promise((resolve, reject) => {
@@ -36,6 +36,10 @@ describe('tarDirectory', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await extract(archive, target)).toBe(0);
     expect(await readFile(path.join(target, 'a.txt'), 'utf8')).toBe('hello');
+  });
+
+  it('never archives extended attributes (macOS provenance breaks the Docker upload)', () => {
+    expect(tarArguments('/tmp/x')).toContain('--no-xattrs');
   });
 
   it('fails the stream when the directory does not exist', async () => {
