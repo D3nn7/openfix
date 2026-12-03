@@ -22,7 +22,7 @@ Open <http://localhost:5173>. The first visit starts the onboarding.
 | LLM           | Provider, base URL, model and API key                                                                                                                                    |
 | GitHub App    | Created via GitHub's manifest flow. GitHub redirects your browser back to `http://localhost:5173`, so localhost works. Install the App on a throwaway repository you own |
 
-Then use it: **Check now** on the dashboard collects findings, **Fix** on a finding starts a run, `docker ps --filter label=openfix.managed=true` shows the sandbox, and the run page streams the agent live with chat, diff and file browser.
+Then use it: **Check now** on the dashboard collects findings, **Fix** on a finding starts a run, `docker ps --filter label=openfix.managed=true` shows the sandbox, and the run page shows the chat with the coordinator (the worker's steps fold into one card per delegation), the raw coordinator and worker logs, the diff and the file browser.
 
 ## What runs where
 

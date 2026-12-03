@@ -7,7 +7,7 @@ Autonomous, AI-assisted code fixing. OpenFix collects problems from your infrast
 - **Sources** – modular `IssueSource` interface; Coolify first (deployment health + vulnerabilities).
 - **Scheduler** – health checks every 15 min, security checks every 24 h (both configurable).
 - **Notifications** – any Apprise target, per-event selection (new findings, check failures, fix lifecycle, limits).
-- **Fix runs** – one sandbox container per run, agent loop with configurable LLM (OpenAI-compatible or Anthropic), general system prompt, live activity stream, diff and file browser, chat with the agent at any time.
+- **Fix runs** – one sandbox container per run with two agents: a **coordinator** that talks to you (plans, reviews, asks questions) and a **worker** that only executes what the coordinator delegates. Configurable LLM (OpenAI-compatible or Anthropic), general system prompt, a Claude-like chat as the main view, per-agent logs, diff and file browser. A run waits for your answer when the coordinator asks, and notifies you via `fix.needs_input`.
 - **Auto-fix** – off by default; severity threshold, concurrency and daily limits.
 - **GitHub App** – created through the manifest flow in the UI, pull requests by default (can be switched to manual approval).
 - **Exclusions** – exclude applications/deployments from fixing (e.g. third-party apps).

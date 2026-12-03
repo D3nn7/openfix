@@ -1,12 +1,11 @@
 import { isRunActive, type Run, type RunDiff, type RunEventRecord } from '@openfix/shared';
 import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, File, Folder } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Input as ShadInput } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useRun, useRunActions, useRunDiff, useRunFile, useRunFiles } from '../api/hooks';
-import { TOOL_LABELS, buildActivity, toolSummary, type ActivityItem } from '../lib/activity';
+import { buildActivity, itemsOfAgent } from '../lib/activity';
 import { parsePatch } from '../lib/diff';
 import {
   RUN_STATUS_META,
@@ -24,237 +23,19 @@ import {
   EmptyState,
   ErrorState,
   Loading,
-  Notice,
   PageHead,
   Panel,
   ProgressBar,
   QueryBoundary,
-  Spinner,
   StatusDot,
   Tabs,
   linkClass,
   useTicker,
 } from '../ui';
+import { ChatView } from './run/ChatView';
+import { LogView } from './run/LogView';
 
-type TabId = 'activity' | 'changes' | 'files';
-
-type EventTone = 'brand' | 'accent' | 'info' | 'success' | 'muted' | 'error';
-
-const GLYPH_TONE: Record<EventTone, string> = {
-  brand: 'text-brand',
-  accent: 'text-link',
-  info: 'text-info',
-  success: 'text-success',
-  muted: 'text-muted-foreground',
-  error: 'text-destructive',
-};
-
-function Ev({ glyph, tone, children }: { glyph: string; tone: EventTone; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2">
-      <span aria-hidden="true" className={cn('text-center', GLYPH_TONE[tone])}>
-        {glyph}
-      </span>
-      <div className="min-w-0 break-words whitespace-pre-wrap">{children}</div>
-    </div>
-  );
-}
-
-function ToolItem({ item }: { item: Extract<ActivityItem, { kind: 'tool' }> }) {
-  const [open, setOpen] = useState(false);
-  const label = TOOL_LABELS[item.name] ?? item.name;
-  const summary = toolSummary(item.name, item.input);
-  const output = item.result?.output ?? '';
-  const preview = output.split('\n').find((line) => line.trim() !== '') ?? '';
-  return (
-    <div className="grid gap-0.5">
-      <Ev glyph="●" tone={item.result?.isError ? 'error' : 'success'}>
-        <span className="font-semibold">{label}</span>
-        <span className="text-muted-foreground">
-          ({summary.length > 160 ? `${summary.slice(0, 159)}…` : summary})
-        </span>
-      </Ev>
-      <div
-        className={cn(
-          'grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2 text-muted-foreground',
-          item.result?.isError && 'text-destructive',
-        )}
-      >
-        <span aria-hidden="true" className="text-center">
-          ⎿
-        </span>
-        {!item.result ? (
-          <span>
-            <Spinner /> running
-          </span>
-        ) : open ? (
-          <div className="min-w-0">
-            <pre className="max-h-80 overflow-auto rounded-md bg-muted/60 p-2 text-xs whitespace-pre-wrap">
-              {output}
-            </pre>
-            <button
-              type="button"
-              className={cn(linkClass, 'mt-1 text-xs')}
-              onClick={() => setOpen(false)}
-            >
-              collapse
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="min-w-0 truncate text-left hover:text-foreground hover:underline"
-            onClick={() => setOpen(true)}
-            title="Show output"
-          >
-            {preview.slice(0, 140) || '(no output)'}
-            {output.includes('\n') ? ' …' : ''}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function TaskItem({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Ev glyph="›" tone="info">
-      <button
-        type="button"
-        className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-        Task prompt
-      </button>
-      {open ? <div className="mt-1 text-muted-foreground">{text}</div> : null}
-    </Ev>
-  );
-}
-
-function ActivityRow({ item }: { item: ActivityItem }) {
-  switch (item.kind) {
-    case 'assistant':
-      return (
-        <Ev glyph="●" tone="brand">
-          {item.text}
-        </Ev>
-      );
-    case 'user':
-      return item.author === 'openfix' ? (
-        <TaskItem text={item.text} />
-      ) : (
-        <Ev glyph=">" tone="info">
-          {item.text} <span className="text-muted-foreground">– {item.author}</span>
-        </Ev>
-      );
-    case 'tool':
-      return <ToolItem item={item} />;
-    case 'status':
-      return (
-        <Ev glyph="◆" tone="accent">
-          <span className="text-muted-foreground">
-            {RUN_STATUS_META[item.status].label}
-            {item.message ? ` – ${item.message}` : ''}
-          </span>
-        </Ev>
-      );
-    case 'note':
-      return (
-        <Ev glyph="·" tone="muted">
-          <span className="text-muted-foreground">{item.text}</span>
-        </Ev>
-      );
-    case 'error':
-      return (
-        <Ev glyph="✗" tone="error">
-          <span className="text-destructive">{item.message}</span>
-        </Ev>
-      );
-  }
-}
-
-function ActivityView({ run, records }: { run: Run; records: RunEventRecord[] }) {
-  const items = useMemo(() => buildActivity(records), [records]);
-  const container = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  const { message } = useRunActions();
-  const [text, setText] = useState('');
-
-  const lastEventId = records.at(-1)?.id;
-  useEffect(() => {
-    const element = container.current;
-    if (element && stick.current) element.scrollTop = element.scrollHeight;
-  }, [items.length, lastEventId]);
-
-  const canChat =
-    run.status !== 'cancelled' && (isRunActive(run.status) || run.sandbox.state === 'active');
-
-  const send = (event: FormEvent): void => {
-    event.preventDefault();
-    const value = text.trim();
-    if (!value) return;
-    message.mutate({ id: run.id, text: value }, { onSuccess: () => setText('') });
-  };
-
-  return (
-    <div className="grid grid-cols-1 gap-3">
-      <div
-        ref={container}
-        className="grid max-h-[60vh] min-h-64 content-start gap-2.5 overflow-y-auto rounded-xl border bg-card p-4 font-mono text-[13px] leading-relaxed shadow-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-        tabIndex={0}
-        aria-label="Run activity"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-        }}
-      >
-        {items.length === 0 ? (
-          <EmptyState>
-            <Spinner /> Waiting for the first events…
-          </EmptyState>
-        ) : (
-          items.map((item) => <ActivityRow key={item.id} item={item} />)
-        )}
-      </div>
-      <form className="flex items-center gap-2" onSubmit={send}>
-        <div className="relative min-w-0 flex-1">
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-brand"
-          >
-            &gt;
-          </span>
-          <ShadInput
-            className="h-10 pl-7"
-            aria-label="Message the agent"
-            value={text}
-            disabled={!canChat}
-            maxLength={8000}
-            placeholder={
-              canChat
-                ? run.sandbox.state === 'active' && !isRunActive(run.status)
-                  ? 'Message the agent to continue in this sandbox…'
-                  : 'Message the agent…'
-                : 'The sandbox is gone, start a new run to continue'
-            }
-            onChange={(event) => setText(event.target.value)}
-          />
-        </div>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={!canChat || !text.trim()}
-          loading={message.isPending}
-        >
-          Send
-        </Button>
-      </form>
-    </div>
-  );
-}
+type TabId = 'chat' | 'coordinator' | 'worker' | 'changes' | 'files';
 
 const DIFF_LINE: Record<string, string> = {
   file: 'mt-3 font-semibold text-foreground first:mt-0',
@@ -410,26 +191,88 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function DetailsList({ run, end }: { run: Run; end: number }) {
+  return (
+    <dl className="grid gap-x-6 gap-y-2 border-t px-4 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
+      <Row label="Findings">
+        {run.findingIds.length}{' '}
+        <Link to="/findings" className="text-muted-foreground hover:underline">
+          view
+        </Link>
+      </Row>
+      <Row label="Tokens">
+        {formatCompact(run.usage.inputTokens)} in · {formatCompact(run.usage.outputTokens)} out ·{' '}
+        <span className="text-muted-foreground">{run.trigger}</span>
+      </Row>
+      <Row label="Started">
+        {run.startedAt
+          ? `${relativeTime(run.startedAt)} · ${formatDuration(end - new Date(run.startedAt).getTime())}`
+          : '–'}
+      </Row>
+      <Row label="Sandbox">
+        {run.sandbox.state}
+        {run.sandbox.name ? (
+          <span className="text-muted-foreground"> · {run.sandbox.name}</span>
+        ) : null}
+        {run.sandbox.state === 'active' && run.sandbox.expiresAt ? (
+          <span className="text-muted-foreground">
+            {' '}
+            · expires {relativeTime(run.sandbox.expiresAt)}
+          </span>
+        ) : null}
+      </Row>
+    </dl>
+  );
+}
+
 function RunBody({ run, records }: { run: Run; records: RunEventRecord[] }) {
-  const [tab, setTab] = useState<TabId>('activity');
+  const [tab, setTab] = useState<TabId>('chat');
+  const [details, setDetails] = useState(false);
   const { cancel, approve, destroySandbox } = useRunActions();
   const active = isRunActive(run.status);
   useTicker(1000, active);
   const meta = RUN_STATUS_META[run.status];
   const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
+  const activity = useMemo(() => buildActivity(records), [records]);
+  const open = active || run.status === 'awaiting_approval' || run.status === 'waiting';
 
   return (
     <>
-      <Panel
-        title="Status"
-        tone={run.status === 'failed' ? 'error' : 'default'}
-        actions={
-          <>
-            {active || run.status === 'awaiting_approval' ? (
+      <div
+        className={cn(
+          'overflow-hidden rounded-xl border bg-card shadow-xs',
+          run.status === 'failed' && 'border-destructive/40',
+          run.status === 'waiting' && 'border-brand/40',
+        )}
+      >
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-sm">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <StatusDot tone={meta.tone} />
+            {meta.label}
+          </span>
+          <span className="min-w-0 break-words">
+            {run.repoFullName}{' '}
+            <span className="font-mono text-xs text-muted-foreground">
+              {run.workBranch} → {run.baseBranch}
+            </span>
+          </span>
+          {run.prUrl ? (
+            <a
+              href={run.prUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={cn(linkClass, 'inline-flex items-center gap-1')}
+            >
+              PR #{run.prNumber} <ExternalLink className="size-3.5" />
+            </a>
+          ) : null}
+          {active ? <ProgressBar label="Run in progress" width={16} /> : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {open ? (
               <ConfirmButton
                 small
                 title="Cancel this run?"
-                description="The agent stops and the sandbox is kept so you can inspect it."
+                description="The agents stop and the sandbox is removed."
                 confirmLabel="Cancel run"
                 loading={cancel.isPending}
                 onConfirm={() => cancel.mutate(run.id)}
@@ -459,81 +302,42 @@ function RunBody({ run, records }: { run: Run; records: RunEventRecord[] }) {
                 Remove sandbox
               </ConfirmButton>
             ) : null}
-          </>
-        }
-      >
-        <div className="grid grid-cols-1 gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 font-medium">
-              <StatusDot tone={meta.tone} />
-              {meta.label}
-            </span>
-            {active ? <ProgressBar label="Run in progress" width={24} /> : null}
-          </div>
-          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
-            <Row label="Repository">
-              {run.repoFullName}{' '}
-              <span className="font-mono text-xs text-muted-foreground">
-                {run.workBranch} → {run.baseBranch}
-              </span>
-            </Row>
-            <Row label="Pull request">
-              {run.prUrl ? (
-                <a
-                  href={run.prUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={cn(linkClass, 'inline-flex items-center gap-1')}
-                >
-                  #{run.prNumber} <ExternalLink className="size-3.5" />
-                </a>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              aria-expanded={details}
+              onClick={() => setDetails((value) => !value)}
+            >
+              {details ? (
+                <ChevronDown className="size-3.5" />
               ) : (
-                <span className="text-muted-foreground">–</span>
+                <ChevronRight className="size-3.5" />
               )}
-            </Row>
-            <Row label="Findings">
-              {run.findingIds.length}{' '}
-              <Link to="/findings" className="text-muted-foreground hover:underline">
-                view
-              </Link>
-            </Row>
-            <Row label="Tokens">
-              {formatCompact(run.usage.inputTokens)} in · {formatCompact(run.usage.outputTokens)}{' '}
-              out · <span className="text-muted-foreground">{run.trigger}</span>
-            </Row>
-            <Row label="Started">
-              {run.startedAt
-                ? `${relativeTime(run.startedAt)} · ${formatDuration(end - new Date(run.startedAt).getTime())}`
-                : '–'}
-            </Row>
-            <Row label="Sandbox">
-              {run.sandbox.state}
-              {run.sandbox.name ? (
-                <span className="text-muted-foreground"> · {run.sandbox.name}</span>
-              ) : null}
-              {run.sandbox.state === 'active' && run.sandbox.expiresAt ? (
-                <span className="text-muted-foreground">
-                  {' '}
-                  · expires {relativeTime(run.sandbox.expiresAt)}
-                </span>
-              ) : null}
-            </Row>
-          </dl>
-          {run.error ? <Notice tone="error">{run.error}</Notice> : null}
-          {run.summary && !run.error ? <Notice tone="ok">{run.summary}</Notice> : null}
+              Details
+            </button>
+          </div>
         </div>
-      </Panel>
+        {details ? <DetailsList run={run} end={end} /> : null}
+      </div>
       <Tabs
         label="Run views"
         value={tab}
         onChange={setTab}
         items={[
-          { id: 'activity', label: 'Activity' },
+          { id: 'chat', label: 'Chat' },
+          { id: 'coordinator', label: 'Coordinator' },
+          { id: 'worker', label: 'Worker' },
           { id: 'changes', label: 'Changes' },
           { id: 'files', label: 'Files' },
         ]}
       />
-      {tab === 'activity' ? <ActivityView run={run} records={records} /> : null}
+      {tab === 'chat' ? <ChatView run={run} records={records} /> : null}
+      {tab === 'coordinator' ? (
+        <LogView agent="coordinator" items={itemsOfAgent(activity, 'coordinator')} />
+      ) : null}
+      {tab === 'worker' ? (
+        <LogView agent="worker" items={itemsOfAgent(activity, 'worker')} />
+      ) : null}
       {tab === 'changes' ? <ChangesView run={run} /> : null}
       {tab === 'files' ? <FilesView run={run} /> : null}
     </>

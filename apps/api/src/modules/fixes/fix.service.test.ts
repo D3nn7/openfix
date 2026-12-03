@@ -22,29 +22,44 @@ const git = (cwd: string, ...args: string[]): string =>
     env: { PATH: process.env['PATH'] ?? '', HOME: os.tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null' },
   }).trim();
 
+/** One script serves both agents; the order of requests is coordinator, worker steps, coordinator. */
 class ScriptedLlm implements LlmClient {
   readonly requests: LlmRequest[] = [];
+  /** Runs before the response with this index is returned, e.g. to let the operator write. */
+  readonly before = new Map<number, () => Promise<void>>();
   constructor(private readonly script: Array<Partial<LlmResponse>>) {}
   async complete(request: LlmRequest): Promise<LlmResponse> {
+    const index = this.requests.length;
     this.requests.push({ ...request, messages: structuredClone(request.messages) });
-    const next = this.script[this.requests.length - 1];
+    await this.before.get(index)?.();
+    const next = this.script[index];
     if (!next) throw new Error('script exhausted');
     return { text: '', toolCalls: [], stopReason: 'tool_use', usage, ...next };
   }
 }
 
-const editAndFinish = (summary = 'Bumped the vulnerable package'): Array<Partial<LlmResponse>> => [
-  {
-    text: 'Fixing it',
-    toolCalls: [
-      {
-        id: 'w1',
-        name: 'write_file',
-        input: { path: 'package.json', content: '{"dependencies":{"lodash":"4.17.21"}}\n' },
-      },
-    ],
-  },
-  { toolCalls: [{ id: 'f1', name: 'finish', input: { success: true, summary } }] },
+const toolStep = (
+  id: string,
+  name: string,
+  input: Record<string, unknown>,
+  text = '',
+): Partial<LlmResponse> => ({ text, toolCalls: [{ id, name, input }] });
+
+const delegateStep = (task = 'Bump lodash to 4.17.21 in package.json'): Partial<LlmResponse> =>
+  toolStep('d1', 'delegate', { task }, 'I will hand this to the worker.');
+const writeStep = (file: string, content: string): Partial<LlmResponse> =>
+  toolStep('w1', 'write_file', { path: file, content }, 'Fixing it');
+const reportStep = (summary = 'Edited the file'): Partial<LlmResponse> =>
+  toolStep('r1', 'report', { success: true, summary });
+const finishStep = (summary: string, success = true): Partial<LlmResponse> =>
+  toolStep('f1', 'finish', { success, summary });
+const replyStep = (text: string): Partial<LlmResponse> => ({ text, stopReason: 'end' });
+
+const crewFix = (summary = 'Bumped the vulnerable package'): Array<Partial<LlmResponse>> => [
+  delegateStep(),
+  writeStep('package.json', '{"dependencies":{"lodash":"4.17.21"}}\n'),
+  reportStep(),
+  finishStep(summary),
 ];
 
 describe('fix pipeline', () => {
@@ -115,7 +130,7 @@ describe('fix pipeline', () => {
       temperature: 0,
       apiKey: 'sk-test',
     });
-    llm = new ScriptedLlm(editAndFinish());
+    llm = new ScriptedLlm(crewFix());
     vi.spyOn(container.llm, 'resolve').mockImplementation(async () => ({
       client: llm,
       config: {
@@ -171,6 +186,149 @@ describe('fix pipeline', () => {
     expect(runtime.created[0]?.labels['openfix.managed']).toBe('true');
   });
 
+  it('splits the work: the coordinator delegates, the worker edits and reports', async () => {
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+
+    const [coordinatorStart, workerStart, , coordinatorEnd] = llm.requests;
+    const toolNames = (request?: LlmRequest): string[] =>
+      request?.tools.map((tool) => tool.name) ?? [];
+    expect(coordinatorStart?.system).toContain('Your role: coordinator');
+    expect(toolNames(coordinatorStart)).toContain('delegate');
+    expect(toolNames(coordinatorStart)).not.toContain('bash');
+    expect(workerStart?.system).toContain('Your role: worker');
+    expect(toolNames(workerStart)).toContain('write_file');
+    expect(toolNames(workerStart)).not.toContain('delegate');
+
+    // The worker only sees the delegated task, never the task prompt with the findings.
+    expect(workerStart?.messages).toHaveLength(1);
+    expect(workerStart?.messages[0]).toMatchObject({
+      role: 'user',
+      text: 'Bump lodash to 4.17.21 in package.json',
+    });
+    // The coordinator sees the worker's report as the result of its delegate call.
+    const report = coordinatorEnd?.messages.at(-1);
+    expect(report?.role === 'tool' && report.content).toContain('Worker report (success)');
+    expect(
+      coordinatorEnd?.messages.some((m) => m.role === 'tool' && m.content.includes('Edited')),
+    ).toBe(true);
+
+    const events = (await ctx.container.fixes.events(run.id, 0)).map((record) => record.event);
+    const byAgent = (agent: 'coordinator' | 'worker', type: string) =>
+      events.filter((event) => event.type === type && 'agent' in event && event.agent === agent);
+    expect(byAgent('worker', 'tool_call').map((event) => 'name' in event && event.name)).toEqual([
+      'write_file',
+      'report',
+    ]);
+    expect(byAgent('coordinator', 'tool_call').map((e) => 'name' in e && e.name)).toEqual([
+      'delegate',
+      'finish',
+    ]);
+    expect(events).toContainEqual({
+      type: 'user',
+      text: 'Bump lodash to 4.17.21 in package.json',
+      author: 'coordinator',
+      agent: 'worker',
+    });
+  });
+
+  it('waits for the operator when the coordinator asks, notifies once and resumes on reply', async () => {
+    llm = new ScriptedLlm([replyStep('Do you want me to pin lodash or use a caret range?')]);
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+
+    const waiting = await ctx.container.fixes.get(run.id);
+    expect(waiting.status).toBe('waiting');
+    expect(waiting.finishedAt).toBeNull();
+    expect(waiting.sandbox.state).toBe('active');
+    expect(waiting.sandbox.expiresAt).not.toBeNull();
+    expect(notifications).toEqual(['fix.started', 'fix.needs_input']);
+    await expect(ctx.container.fixes.start({ findingIds: [findingId] }, 'manual')).rejects.toThrow(
+      /already in progress/,
+    );
+
+    llm = new ScriptedLlm([
+      delegateStep('Pin lodash to 4.17.21'),
+      writeStep('package.json', '{"dependencies":{"lodash":"4.17.21"}}\n'),
+      reportStep(),
+      finishStep('Pinned lodash'),
+    ]);
+    await ctx.container.fixes.postMessage(run.id, 'Pin it, please', 'me@example.com');
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('queued');
+    await runJobs();
+
+    expect(llm.requests[0]?.messages.at(-1)).toMatchObject({
+      role: 'user',
+      text: 'Pin it, please',
+    });
+    const done = await ctx.container.fixes.get(run.id);
+    expect(done.status).toBe('completed');
+    expect(notifications).toEqual(['fix.started', 'fix.needs_input', 'fix.pr_created']);
+  });
+
+  it('cancels a waiting run when its sandbox expires so the application is free again', async () => {
+    llm = new ScriptedLlm([replyStep('Pin or caret?')]);
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('waiting');
+    expect(await ctx.container.fixes.expireSandboxes()).toBe(0);
+
+    clockOffsetMs = 25 * 3600 * 1000;
+    expect(await ctx.container.fixes.expireSandboxes()).toBe(1);
+    const expired = await ctx.container.fixes.get(run.id);
+    expect(expired.status).toBe('cancelled');
+    expect(expired.finishedAt).not.toBeNull();
+    llm = new ScriptedLlm(crewFix());
+    await expect(
+      ctx.container.fixes.start({ findingIds: [findingId] }, 'manual'),
+    ).resolves.toMatchObject({ status: 'queued' });
+  });
+
+  it('answers a question about a finished run without touching its status', async () => {
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+    llm = new ScriptedLlm([replyStep('I bumped lodash from 4.17.0 to 4.17.21.')]);
+    await ctx.container.fixes.postMessage(run.id, 'What did you change?', 'me@example.com');
+    await runJobs();
+
+    const after = await ctx.container.fixes.get(run.id);
+    expect(after.status).toBe('completed');
+    expect(after.prUrl).toBe('https://github.com/acme/shop/pull/7');
+    expect(notifications).toEqual(['fix.started', 'fix.pr_created']);
+    expect(prRequests).toHaveLength(1);
+    const events = (await ctx.container.fixes.events(run.id, 0)).map((record) => record.event);
+    expect(events.at(-2)).toMatchObject({
+      type: 'assistant',
+      text: expect.stringContaining('4.17.21'),
+    });
+  });
+
+  it('pauses the worker when the operator writes and lets the coordinator answer first', async () => {
+    llm = new ScriptedLlm([
+      delegateStep(),
+      writeStep('package.json', '{"dependencies":{"lodash":"4.17.21"}}\n'),
+      replyStep('Understood, I will keep 4.17.20 in mind.'),
+    ]);
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    // The operator writes while the worker is still busy with its first step.
+    llm.before.set(1, async () => {
+      await ctx.container.fixes.postMessage(run.id, 'Use 4.17.20 instead', 'me@example.com');
+    });
+    await runJobs();
+
+    const [, , coordinatorAgain] = llm.requests;
+    expect(llm.requests).toHaveLength(3);
+    const messages = coordinatorAgain?.messages ?? [];
+    expect(messages.some((m) => m.role === 'user' && m.text === 'Use 4.17.20 instead')).toBe(true);
+    expect(messages.some((m) => m.role === 'tool' && m.content.includes('worker was paused'))).toBe(
+      true,
+    );
+    const paused = await ctx.container.fixes.get(run.id);
+    expect(paused.status).toBe('waiting');
+  });
+
   it('waits for approval when pull requests are disabled and publishes after approve', async () => {
     await ctx.container.settings.setFix({
       ...(await ctx.container.settings.getFix()),
@@ -203,14 +361,10 @@ describe('fix pipeline', () => {
     await runJobs();
 
     llm = new ScriptedLlm([
-      {
-        toolCalls: [
-          { id: 'w2', name: 'write_file', input: { path: 'NOTES.md', content: 'follow-up\n' } },
-        ],
-      },
-      {
-        toolCalls: [{ id: 'f2', name: 'finish', input: { success: true, summary: 'Added notes' } }],
-      },
+      delegateStep('Add a NOTES.md with the follow-up'),
+      writeStep('NOTES.md', 'follow-up\n'),
+      reportStep('Added NOTES.md'),
+      finishStep('Added notes'),
     ]);
     await ctx.container.fixes.postMessage(run.id, 'please add a NOTES.md', 'me@example.com');
     expect((await ctx.container.fixes.get(run.id)).status).toBe('queued');
@@ -230,13 +384,7 @@ describe('fix pipeline', () => {
   });
 
   it('fails the run when the agent reports it cannot fix the issue', async () => {
-    llm = new ScriptedLlm([
-      {
-        toolCalls: [
-          { id: 'f', name: 'finish', input: { success: false, summary: 'No safe upgrade' } },
-        ],
-      },
-    ]);
+    llm = new ScriptedLlm([finishStep('No safe upgrade', false)]);
     const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
     await runJobs();
     const failed = await ctx.container.fixes.get(run.id);
@@ -246,13 +394,7 @@ describe('fix pipeline', () => {
   });
 
   it('fails when the agent claims success without changing anything', async () => {
-    llm = new ScriptedLlm([
-      {
-        toolCalls: [
-          { id: 'f', name: 'finish', input: { success: true, summary: 'Nothing to do' } },
-        ],
-      },
-    ]);
+    llm = new ScriptedLlm([finishStep('Nothing to do')]);
     const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
     await runJobs();
     const failed = await ctx.container.fixes.get(run.id);

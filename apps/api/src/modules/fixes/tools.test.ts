@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalSandboxRuntime } from '../../test/local-runtime';
-import { createSandboxTools, resolveSandboxPath, type ToolExecutor } from './tools';
+import {
+  createCoordinatorTools,
+  createWorkerTools,
+  resolveSandboxPath,
+  type ToolExecutor,
+} from './tools';
 
 describe('resolveSandboxPath', () => {
   it('resolves relative paths into the workspace', () => {
@@ -17,7 +22,7 @@ describe('resolveSandboxPath', () => {
   });
 });
 
-describe('sandbox tools', () => {
+describe('worker tools', () => {
   const runtime = new LocalSandboxRuntime();
   let tools: ToolExecutor;
   let counter = 0;
@@ -34,7 +39,7 @@ describe('sandbox tools', () => {
       cpus: 1,
       labels: {},
     });
-    tools = createSandboxTools({
+    tools = createWorkerTools({
       runtime,
       sandbox: `tools-${counter}`,
       commandTimeoutSeconds: 5,
@@ -123,8 +128,83 @@ describe('sandbox tools', () => {
     expect(broken.output).toContain('unexpected end of JSON');
   });
 
-  it('signals completion through finish', async () => {
-    const result = await call('finish', { success: true, summary: 'done' });
+  it('signals completion through report and has no finish tool', async () => {
+    const result = await call('report', { success: true, summary: 'done' });
     expect(result.finish).toEqual({ success: true, summary: 'done' });
+    expect((await call('finish', { success: true, summary: 'x' })).output).toContain(
+      'Unknown tool',
+    );
+  });
+});
+
+describe('coordinator tools', () => {
+  const runtime = new LocalSandboxRuntime();
+  const sandbox = 'coordinator-box';
+  const delegated: string[] = [];
+  let tools: ToolExecutor;
+  let baseSha = '';
+
+  const call = (name: string, input: Record<string, unknown>) =>
+    tools.execute({ id: name, name, input });
+  const sh = (command: string) =>
+    runtime.exec(sandbox, ['bash', '-lc', command], { cwd: '/workspace', timeoutMs: 10_000 });
+
+  beforeEach(async () => {
+    delegated.length = 0;
+    await runtime.create({
+      name: sandbox,
+      image: 'local',
+      network: 'local',
+      memoryMb: 128,
+      cpus: 1,
+      labels: {},
+    });
+    await sh(
+      'git init -q && git config user.email t@t && git config user.name t && echo one > a.txt && git add -A && git commit -qm base',
+    );
+    baseSha = (await sh('git rev-parse HEAD')).stdout.trim();
+    tools = createCoordinatorTools({
+      runtime,
+      sandbox,
+      baseSha,
+      delegate: async (task) => {
+        delegated.push(task);
+        return { output: 'Worker report (success): done', isError: false };
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await runtime.remove(sandbox);
+  });
+
+  it('can read but never edit or run commands', () => {
+    const names = tools.definitions().map((definition) => definition.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['read_file', 'list_files', 'show_changes', 'delegate', 'finish']),
+    );
+    for (const forbidden of ['bash', 'write_file', 'edit_file', 'report'])
+      expect(names).not.toContain(forbidden);
+  });
+
+  it('hands a trimmed task to the worker and returns its report', async () => {
+    const result = await call('delegate', { task: '  rename the variable  ' });
+    expect(delegated).toEqual(['rename the variable']);
+    expect(result.output).toContain('Worker report');
+    expect((await call('delegate', { task: '   ' })).output).toContain('Invalid tool input');
+  });
+
+  it('shows the changes against the base commit', async () => {
+    expect((await call('show_changes', {})).output).toBe('No changes yet.');
+    await sh('echo two >> a.txt && echo new > b.txt');
+    const shown = (await call('show_changes', {})).output;
+    expect(shown).toContain('a.txt');
+    expect(shown).toContain('+two');
+    expect(shown).toContain('b.txt');
+  });
+
+  it('signals completion through finish', async () => {
+    const result = await call('finish', { success: false, summary: 'cannot fix safely' });
+    expect(result.finish).toEqual({ success: false, summary: 'cannot fix safely' });
   });
 });

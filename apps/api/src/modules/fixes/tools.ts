@@ -21,6 +21,20 @@ export interface ToolContext {
   commandTimeoutSeconds: number;
 }
 
+export interface CoordinatorToolContext {
+  runtime: SandboxRuntime;
+  sandbox: string;
+  baseSha: string;
+  /** Hands a task to the worker and resolves with the worker's report. */
+  delegate(task: string): Promise<{ output: string; isError: boolean }>;
+}
+
+export const PATCH_EXCLUDES = [
+  ':(exclude,glob)**/node_modules/**',
+  ':(exclude,glob)**/.venv/**',
+  ':(exclude,glob)**/__pycache__/**',
+];
+
 const MAX_OUTPUT_CHARS = 16_000;
 const MAX_READ_BYTES = 256 * 1024;
 const MAX_LIST_ENTRIES = 400;
@@ -46,8 +60,9 @@ const listInput = z.object({
   max_depth: z.number().int().min(1).max(8).optional(),
 });
 const finishInput = z.object({ success: z.boolean(), summary: z.string().min(1) });
+const delegateInput = z.object({ task: z.string().trim().min(1).max(12_000) });
 
-const DEFINITIONS: ToolDefinition[] = [
+const BASE_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'bash',
     description:
@@ -111,10 +126,58 @@ const DEFINITIONS: ToolDefinition[] = [
       properties: { path: { type: 'string' }, max_depth: { type: 'integer' } },
     },
   },
+];
+
+const byName = (name: string): ToolDefinition => {
+  const found = BASE_DEFINITIONS.find((definition) => definition.name === name);
+  if (!found) throw new Error(`Unknown tool definition: ${name}`);
+  return found;
+};
+
+const WORKER_DEFINITIONS: ToolDefinition[] = [
+  ...BASE_DEFINITIONS,
+  {
+    name: 'report',
+    description:
+      'Report the result of your task to the coordinator. Call exactly once when the task is done and verified, or when you are blocked. The coordinator reads your summary, nobody else.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        success: { type: 'boolean' },
+        summary: {
+          type: 'string',
+          description:
+            'What you changed (files), how you verified it (commands and results), and anything the coordinator should know.',
+        },
+      },
+      required: ['success', 'summary'],
+    },
+  },
+];
+
+const COORDINATOR_DEFINITIONS: ToolDefinition[] = [
+  byName('read_file'),
+  byName('list_files'),
+  {
+    name: 'show_changes',
+    description:
+      "Show the current changes in the workspace compared to the base commit (stat and patch). Use it to review the worker's result.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'delegate',
+    description:
+      'Hand a task to the worker, who edits files and runs commands in the sandbox. Blocks until the worker reports back and returns the report. The worker keeps its context between tasks, so follow-ups can be short. The task must be self-contained: what to change, where, and how to verify.',
+    inputSchema: {
+      type: 'object',
+      properties: { task: { type: 'string', description: 'The task for the worker.' } },
+      required: ['task'],
+    },
+  },
   {
     name: 'finish',
     description:
-      'Finish the task. Call exactly once when the fix is complete and verified, or when it cannot be fixed safely.',
+      'Finish the run. Call once when the fix is complete and reviewed, or when it cannot be fixed safely. The platform then collects the changes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -143,30 +206,33 @@ export function resolveSandboxPath(input: string): string {
   return resolved;
 }
 
-export function createSandboxTools(context: ToolContext): ToolExecutor {
-  const { runtime, sandbox } = context;
+type Handlers = Record<string, (input: unknown) => Promise<ToolResult>>;
 
-  const bash = async (raw: unknown): Promise<ToolResult> => {
-    const input = bashInput.parse(raw);
-    const seconds = Math.min(
-      input.timeout_seconds ?? context.commandTimeoutSeconds,
-      context.commandTimeoutSeconds,
-    );
-    const result = await runtime.exec(sandbox, ['bash', '-lc', input.command], {
-      cwd: WORKSPACE,
-      timeoutMs: seconds * 1000,
-    });
-    const parts = [
-      `exit code: ${result.exitCode ?? 'unknown'}${result.timedOut ? ` (timed out after ${seconds}s)` : ''}`,
-    ];
-    if (result.stdout.trim()) parts.push(`--- stdout ---\n${result.stdout.trimEnd()}`);
-    if (result.stderr.trim()) parts.push(`--- stderr ---\n${result.stderr.trimEnd()}`);
-    if (result.truncated) parts.push('[output was truncated by the platform]');
-    return {
-      output: truncateMiddle(parts.join('\n'), MAX_OUTPUT_CHARS),
-      isError: result.exitCode !== 0,
-    };
+function buildExecutor(definitions: ToolDefinition[], handlers: Handlers): ToolExecutor {
+  return {
+    definitions: () => definitions,
+    async execute(call) {
+      const handler = handlers[call.name];
+      if (!handler) return { output: `Unknown tool: ${call.name}`, isError: true };
+      if (call.inputError)
+        return { output: `Invalid tool input: ${call.inputError}`, isError: true };
+      try {
+        return await handler(call.input);
+      } catch (error) {
+        if (error instanceof z.ZodError) {
+          const detail = error.issues
+            .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+            .join('; ');
+          return { output: `Invalid tool input: ${detail}`, isError: true };
+        }
+        return { output: error instanceof Error ? error.message : String(error), isError: true };
+      }
+    },
   };
+}
+
+function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
+  const { runtime, sandbox } = context;
 
   const readFile = async (raw: unknown): Promise<ToolResult> => {
     const input = readInput.parse(raw);
@@ -261,12 +327,83 @@ export function createSandboxTools(context: ToolContext): ToolExecutor {
     return { output: shown.join('\n'), isError: false };
   };
 
-  const handlers: Record<string, (input: unknown) => Promise<ToolResult>> = {
+  return { readFile, writeFile, editFile, listFiles };
+}
+
+export function createWorkerTools(context: ToolContext): ToolExecutor {
+  const { runtime, sandbox } = context;
+  const files = createFileHandlers(context);
+
+  const bash = async (raw: unknown): Promise<ToolResult> => {
+    const input = bashInput.parse(raw);
+    const seconds = Math.min(
+      input.timeout_seconds ?? context.commandTimeoutSeconds,
+      context.commandTimeoutSeconds,
+    );
+    const result = await runtime.exec(sandbox, ['bash', '-lc', input.command], {
+      cwd: WORKSPACE,
+      timeoutMs: seconds * 1000,
+    });
+    const parts = [
+      `exit code: ${result.exitCode ?? 'unknown'}${result.timedOut ? ` (timed out after ${seconds}s)` : ''}`,
+    ];
+    if (result.stdout.trim()) parts.push(`--- stdout ---\n${result.stdout.trimEnd()}`);
+    if (result.stderr.trim()) parts.push(`--- stderr ---\n${result.stderr.trimEnd()}`);
+    if (result.truncated) parts.push('[output was truncated by the platform]');
+    return {
+      output: truncateMiddle(parts.join('\n'), MAX_OUTPUT_CHARS),
+      isError: result.exitCode !== 0,
+    };
+  };
+
+  return buildExecutor(WORKER_DEFINITIONS, {
     bash,
-    read_file: readFile,
-    write_file: writeFile,
-    edit_file: editFile,
-    list_files: listFiles,
+    read_file: files.readFile,
+    write_file: files.writeFile,
+    edit_file: files.editFile,
+    list_files: files.listFiles,
+    report: async (raw) => {
+      const input = finishInput.parse(raw);
+      return {
+        output: 'Report delivered to the coordinator.',
+        isError: false,
+        finish: { success: input.success, summary: input.summary },
+      };
+    },
+  });
+}
+
+export function createCoordinatorTools(context: CoordinatorToolContext): ToolExecutor {
+  const { runtime, sandbox } = context;
+  const files = createFileHandlers(context);
+  const excludes = PATCH_EXCLUDES.map((entry) => `'${entry}'`).join(' ');
+
+  const showChanges = async (): Promise<ToolResult> => {
+    const git = 'git -c core.fsmonitor=false';
+    const range = `--cached --no-color --no-ext-diff ${context.baseSha}`;
+    const result = await runtime.exec(
+      sandbox,
+      [
+        'bash',
+        '-lc',
+        `${git} add -A -- . ${excludes} && ${git} diff ${range} --stat -- . ${excludes} && ${git} diff ${range} -- . ${excludes}`,
+      ],
+      { cwd: WORKSPACE, timeoutMs: 60_000, maxOutputBytes: 2 * 1024 * 1024 },
+    );
+    if (result.exitCode !== 0)
+      return {
+        output: `Could not read the changes: ${result.stderr.trim().slice(0, 300)}`,
+        isError: true,
+      };
+    if (!result.stdout.trim()) return { output: 'No changes yet.', isError: false };
+    return { output: truncateMiddle(result.stdout, MAX_OUTPUT_CHARS), isError: false };
+  };
+
+  return buildExecutor(COORDINATOR_DEFINITIONS, {
+    read_file: files.readFile,
+    list_files: files.listFiles,
+    show_changes: showChanges,
+    delegate: async (raw) => context.delegate(delegateInput.parse(raw).task),
     finish: async (raw) => {
       const input = finishInput.parse(raw);
       return {
@@ -275,26 +412,5 @@ export function createSandboxTools(context: ToolContext): ToolExecutor {
         finish: { success: input.success, summary: input.summary },
       };
     },
-  };
-
-  return {
-    definitions: () => DEFINITIONS,
-    async execute(call) {
-      const handler = handlers[call.name];
-      if (!handler) return { output: `Unknown tool: ${call.name}`, isError: true };
-      if (call.inputError)
-        return { output: `Invalid tool input: ${call.inputError}`, isError: true };
-      try {
-        return await handler(call.input);
-      } catch (error) {
-        if (error instanceof z.ZodError) {
-          const detail = error.issues
-            .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-            .join('; ');
-          return { output: `Invalid tool input: ${detail}`, isError: true };
-        }
-        return { output: error instanceof Error ? error.message : String(error), isError: true };
-      }
-    },
-  };
+  });
 }

@@ -1,4 +1,4 @@
-import type { RunEvent } from '@openfix/shared';
+import { agentOf, type AgentName, type RunEvent } from '@openfix/shared';
 import type { LlmMessage, ToolCall } from '../llm/types';
 import { truncateMiddle } from './text';
 
@@ -7,7 +7,11 @@ export const OPENFIX_AUTHOR = 'openfix';
 const INTERRUPTED =
   'The execution was interrupted and its result is unknown. Re-check the current state before relying on it.';
 
-export function eventsToMessages(events: RunEvent[]): LlmMessage[] {
+/** Rebuilds the conversation of one agent. Each agent only sees its own events. */
+export function eventsToMessages(
+  events: RunEvent[],
+  agent: AgentName = 'coordinator',
+): LlmMessage[] {
   const messages: LlmMessage[] = [];
   let pending: { text: string; toolCalls: ToolCall[] } | null = null;
   let acceptsToolCalls = false;
@@ -20,6 +24,8 @@ export function eventsToMessages(events: RunEvent[]): LlmMessage[] {
   };
 
   for (const event of events) {
+    const owner = agentOf(event);
+    if (owner !== null && owner !== agent) continue;
     switch (event.type) {
       case 'user':
         flush();

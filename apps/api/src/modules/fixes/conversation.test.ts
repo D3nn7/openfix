@@ -44,6 +44,52 @@ describe('eventsToMessages', () => {
   });
 });
 
+describe('eventsToMessages per agent', () => {
+  const events: RunEvent[] = [
+    { type: 'user', text: 'task prompt', author: 'openfix' },
+    { type: 'assistant', text: 'delegating' },
+    { type: 'tool_call', id: 'd', name: 'delegate', input: { task: 'edit a' } },
+    { type: 'user', text: 'edit a', author: 'coordinator', agent: 'worker' },
+    { type: 'assistant', text: 'editing', agent: 'worker' },
+    { type: 'tool_call', id: 'w', name: 'write_file', input: {}, agent: 'worker' },
+    { type: 'tool_result', id: 'w', output: 'ok', isError: false, agent: 'worker' },
+    { type: 'tool_call', id: 'r', name: 'report', input: {}, agent: 'worker' },
+    { type: 'tool_result', id: 'r', output: 'delivered', isError: false, agent: 'worker' },
+    { type: 'tool_result', id: 'd', output: 'Worker report', isError: false },
+    { type: 'usage', inputTokens: 1, outputTokens: 1, agent: 'worker' },
+  ];
+
+  it('gives the coordinator its own turns and the worker report, never the worker steps', () => {
+    const messages = eventsToMessages(events, 'coordinator');
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
+    const call = messages[1];
+    expect(call?.role === 'assistant' && call.toolCalls.map((entry) => entry.name)).toEqual([
+      'delegate',
+    ]);
+  });
+
+  it('gives the worker only the delegated task and its own steps', () => {
+    const messages = eventsToMessages(events, 'worker');
+    expect(messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+      'tool',
+    ]);
+    expect(messages[0]).toMatchObject({ role: 'user', text: 'edit a' });
+  });
+
+  it('treats events without an agent as coordinator events', () => {
+    const legacy: RunEvent[] = [
+      { type: 'user', text: 'fix it', author: 'openfix' },
+      { type: 'assistant', text: 'ok' },
+    ];
+    expect(eventsToMessages(legacy, 'coordinator')).toHaveLength(2);
+    expect(eventsToMessages(legacy, 'worker')).toHaveLength(0);
+  });
+});
+
 describe('repairToolPairs', () => {
   it('only fills in missing results', () => {
     const messages: LlmMessage[] = [

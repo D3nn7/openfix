@@ -1,11 +1,13 @@
-import type { RunEventRecord, RunStatus } from '@openfix/shared';
+import { agentOf, type AgentName, type RunEventRecord, type RunStatus } from '@openfix/shared';
 
+/** Tool calls, messages and replies belong to one agent; status, notes and errors to the run. */
 export type ActivityItem =
-  | { kind: 'assistant'; id: number; text: string }
-  | { kind: 'user'; id: number; text: string; author: string }
+  | { kind: 'assistant'; id: number; agent: AgentName; text: string }
+  | { kind: 'user'; id: number; agent: AgentName; text: string; author: string }
   | {
       kind: 'tool';
       id: number;
+      agent: AgentName;
       callId: string;
       name: string;
       input: Record<string, unknown>;
@@ -21,17 +23,19 @@ export function buildActivity(records: RunEventRecord[]): ActivityItem[] {
 
   for (const record of records) {
     const { event, id } = record;
+    const agent = agentOf(event) ?? 'coordinator';
     switch (event.type) {
       case 'assistant':
-        items.push({ kind: 'assistant', id, text: event.text });
+        items.push({ kind: 'assistant', id, agent, text: event.text });
         break;
       case 'user':
-        items.push({ kind: 'user', id, text: event.text, author: event.author });
+        items.push({ kind: 'user', id, agent, text: event.text, author: event.author });
         break;
       case 'tool_call': {
         const item: Extract<ActivityItem, { kind: 'tool' }> = {
           kind: 'tool',
           id,
+          agent,
           callId: event.id,
           name: event.name,
           input: event.input,
@@ -77,7 +81,12 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     case 'list_files':
       return text('path') ?? '.';
     case 'finish':
+    case 'report':
       return input['success'] === false ? 'unsuccessful' : 'done';
+    case 'delegate':
+      return text('task') ?? '';
+    case 'show_changes':
+      return 'changes so far';
     default:
       return Object.keys(input).join(', ');
   }
@@ -90,4 +99,16 @@ export const TOOL_LABELS: Record<string, string> = {
   edit_file: 'Edit',
   list_files: 'List',
   finish: 'Finish',
+  report: 'Report',
+  delegate: 'Delegate',
+  show_changes: 'Changes',
 };
+
+/** Items of one agent's log; run-level items (status, notes, errors) show up in the coordinator's. */
+export function itemsOfAgent(items: ActivityItem[], agent: AgentName): ActivityItem[] {
+  return items.filter((item) => {
+    if (item.kind === 'status' || item.kind === 'note' || item.kind === 'error')
+      return agent === 'coordinator';
+    return item.agent === agent;
+  });
+}

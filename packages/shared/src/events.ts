@@ -32,6 +32,12 @@ export const NOTIFICATION_EVENTS = [
     defaultEnabled: true,
   },
   {
+    id: 'fix.needs_input',
+    label: 'Fix needs your input',
+    description: 'The coordinator asked a question and waits for your answer.',
+    defaultEnabled: true,
+  },
+  {
     id: 'fix.pr_created',
     label: 'Pull request created',
     description: 'A fix was pushed and a pull request was opened.',
@@ -64,6 +70,7 @@ export const notificationEventSchema = z.enum([
   'check.failed',
   'fix.started',
   'fix.awaiting_approval',
+  'fix.needs_input',
   'fix.pr_created',
   'fix.failed',
   'fix.limit_reached',

@@ -1,15 +1,18 @@
-import type { RunEvent } from '@openfix/shared';
+import type { AgentName, RunEvent } from '@openfix/shared';
 import { errorMessage } from '../../platform/errors';
 import type { LlmClient, LlmMessage } from '../llm/types';
 import { compactMessages, OPENFIX_AUTHOR } from './conversation';
 import type { ToolExecutor } from './tools';
 
 export interface AgentDeps {
+  agent: AgentName;
   llm: LlmClient;
   tools: ToolExecutor;
   emit(event: RunEvent): Promise<void>;
   pullUserMessages(): Promise<string[]>;
   isCancelled(): Promise<boolean>;
+  /** Checked before every step; lets the worker pause when the operator wrote to the coordinator. */
+  shouldYield?(): Promise<boolean>;
 }
 
 export interface AgentConfig {
@@ -19,10 +22,19 @@ export interface AgentConfig {
   maxTokens: number;
   temperature: number;
   maxContextChars?: number;
+  /**
+   * An interactive agent talks to a person: a reply without tool calls ends its turn and waits for
+   * the answer instead of being nudged to finish.
+   */
+  interactive?: boolean;
+  /** Name of the tool that ends the agent's task (`finish` for the coordinator, `report` for the worker). */
+  finishTool?: string;
 }
 
 export type AgentOutcome =
   | { kind: 'finished'; success: boolean; summary: string }
+  | { kind: 'replied'; text: string }
+  | { kind: 'yielded'; steps: number; lastText: string }
   | { kind: 'cancelled' }
   | { kind: 'max_steps' }
   | { kind: 'error'; message: string };
@@ -35,13 +47,20 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
   const maxContext = config.maxContextChars ?? DEFAULT_CONTEXT_CHARS;
   let nudges = 0;
 
+  const { agent } = deps;
+  const finishTool = config.finishTool ?? 'finish';
+  let lastText = '';
+
   const say = async (text: string): Promise<void> => {
     messages.push({ role: 'user', text });
-    await deps.emit({ type: 'user', text, author: OPENFIX_AUTHOR });
+    await deps.emit({ type: 'user', text, author: OPENFIX_AUTHOR, agent });
   };
 
   for (let step = 0; step < config.maxSteps; step += 1) {
     if (await deps.isCancelled()) return { kind: 'cancelled' };
+    if (deps.shouldYield && (await deps.shouldYield())) {
+      return { kind: 'yielded', steps: step, lastText };
+    }
     for (const text of await deps.pullUserMessages()) messages.push({ role: 'user', text });
 
     let response;
@@ -57,8 +76,11 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
       return { kind: 'error', message: `LLM request failed: ${errorMessage(error)}` };
     }
 
-    await deps.emit({ type: 'usage', ...response.usage });
-    if (response.text) await deps.emit({ type: 'assistant', text: response.text });
+    await deps.emit({ type: 'usage', ...response.usage, agent });
+    if (response.text) {
+      lastText = response.text;
+      await deps.emit({ type: 'assistant', text: response.text, agent });
+    }
     messages.push({ role: 'assistant', text: response.text, toolCalls: response.toolCalls });
 
     if (response.toolCalls.length === 0) {
@@ -66,10 +88,13 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
         await say('Your reply was cut off. Continue by using the tools.');
         continue;
       }
+      if (config.interactive && response.text.trim()) {
+        return { kind: 'replied', text: response.text.trim() };
+      }
       if (nudges < MAX_NUDGES) {
         nudges += 1;
         await say(
-          'If the task is complete, call the finish tool with a summary. Otherwise continue using the tools.',
+          `If the task is complete, call the ${finishTool} tool with a summary. Otherwise continue using the tools.`,
         );
         continue;
       }
@@ -83,13 +108,20 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
 
     let finished: AgentOutcome | null = null;
     for (const call of response.toolCalls) {
-      await deps.emit({ type: 'tool_call', id: call.id, name: call.name, input: call.input });
+      await deps.emit({
+        type: 'tool_call',
+        id: call.id,
+        name: call.name,
+        input: call.input,
+        agent,
+      });
       const result = await deps.tools.execute(call);
       await deps.emit({
         type: 'tool_result',
         id: call.id,
         output: result.output,
         isError: result.isError,
+        agent,
       });
       messages.push({
         role: 'tool',

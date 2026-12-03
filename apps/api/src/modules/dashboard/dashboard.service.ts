@@ -1,5 +1,5 @@
 import type { ComponentStatus, Dashboard } from '@openfix/shared';
-import { count, eq, gt, max, ne, sql } from 'drizzle-orm';
+import { count, eq, gt, inArray, max, ne, sql } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { fixRuns, resources, sources } from '../../platform/db/schema';
@@ -45,7 +45,7 @@ export class DashboardService {
     const [awaiting] = await this.db
       .select({ value: count() })
       .from(fixRuns)
-      .where(eq(fixRuns.status, 'awaiting_approval'));
+      .where(inArray(fixRuns.status, ['awaiting_approval', 'waiting']));
     return {
       openBySeverity: await this.findings.openCountsBySeverity(),
       resources: { total: total?.value ?? 0, excluded: excluded?.value ?? 0 },

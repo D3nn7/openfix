@@ -7,6 +7,7 @@ export const RUN_STATUSES = [
   'running',
   'finalizing',
   'awaiting_approval',
+  'waiting',
   'completed',
   'failed',
   'cancelled',
@@ -24,6 +25,11 @@ export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
 export function isRunActive(status: RunStatus): boolean {
   return ACTIVE_RUN_STATUSES.includes(status);
 }
+
+/** A run has two agents: the coordinator talks to the operator, the worker only executes. */
+export const AGENTS = ['coordinator', 'worker'] as const;
+export const agentSchema = z.enum(AGENTS);
+export type AgentName = z.infer<typeof agentSchema>;
 
 export const runTriggerSchema = z.enum(['manual', 'auto']);
 
@@ -94,25 +100,56 @@ export const runEventSchema = z.discriminatedUnion('type', [
     status: runStatusSchema,
     message: z.string().optional(),
   }),
-  z.object({ type: z.literal('assistant'), text: z.string() }),
+  // `agent` is the agent that produced the event; events without it belong to the coordinator.
+  z.object({ type: z.literal('assistant'), text: z.string(), agent: agentSchema.optional() }),
   z.object({
     type: z.literal('tool_call'),
     id: z.string(),
     name: z.string(),
     input: z.record(z.string(), z.unknown()),
+    agent: agentSchema.optional(),
   }),
   z.object({
     type: z.literal('tool_result'),
     id: z.string(),
     output: z.string(),
     isError: z.boolean(),
+    agent: agentSchema.optional(),
   }),
-  z.object({ type: z.literal('user'), text: z.string(), author: z.string() }),
+  // A message delivered to an agent. `agent` is the recipient; `author` is the operator's email,
+  // `openfix` for platform prompts or `coordinator` for tasks handed to the worker.
+  z.object({
+    type: z.literal('user'),
+    text: z.string(),
+    author: z.string(),
+    agent: agentSchema.optional(),
+  }),
   z.object({ type: z.literal('note'), text: z.string() }),
   z.object({ type: z.literal('error'), message: z.string() }),
-  z.object({ type: z.literal('usage'), inputTokens: z.number(), outputTokens: z.number() }),
+  z.object({
+    type: z.literal('usage'),
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+    agent: agentSchema.optional(),
+  }),
 ]);
 export type RunEvent = z.infer<typeof runEventSchema>;
+
+export const agentOf = (event: RunEvent): AgentName | null => {
+  switch (event.type) {
+    case 'assistant':
+    case 'tool_call':
+    case 'tool_result':
+    case 'user':
+    case 'usage':
+      return event.agent ?? 'coordinator';
+    default:
+      return null;
+  }
+};
+
+/** Platform and agent-internal authors; every other author is a human operator. */
+export const PLATFORM_AUTHORS: readonly string[] = ['openfix', 'coordinator'];
 
 export const runEventRecordSchema = z.object({
   id: z.number().int(),

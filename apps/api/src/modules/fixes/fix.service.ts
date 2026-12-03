@@ -4,6 +4,7 @@ import path from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import {
   MAX_FINDINGS_PER_RUN,
+  PLATFORM_AUTHORS,
   SEVERITIES,
   isRunActive,
   type BulkRunInput,
@@ -35,19 +36,27 @@ import type { NotificationEmitter } from '../notifications/notifications.service
 import type { RunBrief } from '../notifications/formatters';
 import { WORKSPACE, type SandboxRuntime } from '../sandbox/sandbox.runtime';
 import type { SettingsService } from '../settings/settings.service';
-import { runAgent, type AgentOutcome } from './agent-loop';
-import { eventsToMessages, OPENFIX_AUTHOR } from './conversation';
+import { runCrew, type CrewOutcome } from './crew';
+import { OPENFIX_AUTHOR } from './conversation';
 import type { GitClient } from './git.client';
-import { buildPullRequestBody, buildTaskPrompt, platformRules } from './prompts';
+import {
+  buildPullRequestBody,
+  buildTaskPrompt,
+  coordinatorRules,
+  platformRules,
+  workerRules,
+} from './prompts';
 import { type RunsRepo, type RunRow } from './runs.repo';
-import { firstLine, slugify } from './text';
-import { createSandboxTools, resolveSandboxPath } from './tools';
+import { firstLine, slugify, truncateMiddle } from './text';
+import { PATCH_EXCLUDES, resolveSandboxPath } from './tools';
 
 export const FIX_JOB = 'fix_run';
 
 export interface FixJobPayload extends Record<string, unknown> {
   runId: string;
   phase: 'run' | 'publish';
+  /** Status the run had before a message resumed it; restored when the message needed no work. */
+  resumeFrom?: RunStatus;
 }
 
 export interface FixDeps {
@@ -68,12 +77,14 @@ export interface FixDeps {
 }
 
 const EXTRA_AWAITING_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_PATCH_BYTES = 5 * 1024 * 1024;
-const PATCH_EXCLUDES = [
-  ':(exclude,glob)**/node_modules/**',
-  ':(exclude,glob)**/.venv/**',
-  ':(exclude,glob)**/__pycache__/**',
+/** A message wakes a run in one of these states; `waiting` means the coordinator asked the operator. */
+const RESUMABLE_STATUSES: readonly RunStatus[] = [
+  'completed',
+  'awaiting_approval',
+  'failed',
+  'waiting',
 ];
+const MAX_PATCH_BYTES = 5 * 1024 * 1024;
 const SANDBOX_FILE_LIMIT = 512 * 1024;
 const MAX_CONTEXT_CHARS = 400_000;
 
@@ -181,8 +192,7 @@ export class FixService {
   async postMessage(id: string, text: string, author: string): Promise<void> {
     const run = await this.deps.runs.get(id);
     if (run.status === 'cancelled') throw conflict('This run was cancelled');
-    const resumable =
-      run.status === 'completed' || run.status === 'awaiting_approval' || run.status === 'failed';
+    const resumable = RESUMABLE_STATUSES.includes(run.status as RunStatus);
     if (resumable && run.sandboxState !== 'active') {
       throw conflict(
         'The sandbox of this run no longer exists. Start a new fix run from the findings.',
@@ -202,13 +212,13 @@ export class FixService {
       status: 'queued',
       message: 'Resumed by message',
     });
-    await this.enqueue(id, 'run');
+    await this.enqueue(id, 'run', run.status as RunStatus);
   }
 
   async cancel(id: string): Promise<Run> {
     const run = await this.deps.runs.get(id);
     if (run.status === 'cancelled' || run.status === 'completed') return this.deps.runs.getDto(id);
-    if (run.status === 'queued' || run.status === 'awaiting_approval' || run.status === 'failed') {
+    if (run.status === 'queued' || RESUMABLE_STATUSES.includes(run.status as RunStatus)) {
       await this.finishCancelled(run);
     } else {
       await this.deps.runs.update(id, { cancelRequested: true });
@@ -320,7 +330,7 @@ export class FixService {
         return;
       }
       if (!['queued', 'provisioning', 'running', 'finalizing'].includes(run.status)) return;
-      await this.runAgentPhase(run);
+      await this.runAgentPhase(run, payload.resumeFrom);
     } catch (error) {
       this.deps.logger.error({ err: error, runId: run.id }, 'fix run failed');
       await this.fail(run.id, errorMessage(error));
@@ -351,7 +361,7 @@ export class FixService {
     return removed;
   }
 
-  private async runAgentPhase(initial: RunRow): Promise<void> {
+  private async runAgentPhase(initial: RunRow, resumeFrom?: RunStatus): Promise<void> {
     const { runs, settings, llm } = this.deps;
     const fixSettings = await settings.getFix();
     const { client, config: llmConfig } = await llm.resolve();
@@ -372,7 +382,7 @@ export class FixService {
     const findingIds = await runs.findingIdsOf(run.id);
     const findings = await this.deps.findings.getMany(findingIds);
     const resource = await this.deps.resources.get(run.resourceId);
-    const sandbox = run.sandboxName as string;
+    const baseSha = run.baseSha ?? 'HEAD';
 
     let { events, lastId } = await runs.allEvents(run.id);
     if (!events.some((event) => event.type === 'user' && event.author === OPENFIX_AUTHOR)) {
@@ -383,7 +393,7 @@ export class FixService {
         sourceName,
         repoFullName: run.repoFullName,
         baseBranch: run.baseBranch,
-        baseSha: run.baseSha ?? 'HEAD',
+        baseSha,
         findings,
         instructions: run.instructions,
       });
@@ -392,51 +402,62 @@ export class FixService {
       events = [...events, event];
     }
 
+    // An operator is around when the run was started by hand or somebody already wrote to it.
+    const interactive =
+      run.trigger === 'manual' ||
+      events.some((event) => event.type === 'user' && !PLATFORM_AUTHORS.includes(event.author));
     let cursor = lastId;
-    const system = `${await settings.getSystemPrompt()}\n\n${platformRules({
+    const rules = platformRules({
       repoFullName: run.repoFullName,
       baseBranch: run.baseBranch,
-      baseSha: run.baseSha ?? 'HEAD',
+      baseSha,
       commandTimeoutSeconds: fixSettings.commandTimeoutSeconds,
-    })}`;
+    });
+    const systemPrompt = await settings.getSystemPrompt();
 
-    const outcome = await runAgent(
+    const crew = await runCrew(
       {
         llm: client,
-        tools: createSandboxTools({
-          runtime: this.deps.runtime,
-          sandbox,
-          commandTimeoutSeconds: fixSettings.commandTimeoutSeconds,
-        }),
+        runtime: this.deps.runtime,
+        sandbox: run.sandboxName as string,
+        baseSha,
+        commandTimeoutSeconds: fixSettings.commandTimeoutSeconds,
         emit: async (event) => {
           await runs.appendEvent(run.id, event);
           if (event.type === 'usage')
             await runs.addUsage(run.id, event.inputTokens, event.outputTokens);
         },
-        pullUserMessages: async () => {
+        loadEvents: async () => (await runs.allEvents(run.id)).events,
+        pullOperatorMessages: async () => {
           const messages = await runs.humanMessagesAfter(run.id, cursor);
           for (const message of messages) cursor = Math.max(cursor, message.id);
           return messages.map((message) => message.text);
         },
+        hasPendingOperatorMessage: async () =>
+          (await runs.humanMessagesAfter(run.id, cursor)).length > 0,
         isCancelled: async () => (await runs.get(run.id)).cancelRequested,
       },
       {
-        system,
-        history: eventsToMessages(events),
+        coordinatorSystem: `${systemPrompt}\n\n${rules}\n\n${coordinatorRules({ interactive })}`,
+        workerSystem: `${systemPrompt}\n\n${rules}\n\n${workerRules()}`,
+        coordinatorHistory: events,
         maxSteps: fixSettings.maxSteps,
         maxTokens: llmConfig.maxTokens,
         temperature: llmConfig.temperature,
         maxContextChars: MAX_CONTEXT_CHARS,
+        interactive,
       },
     );
-    await this.afterAgent(run.id, outcome, fixSettings);
+    await this.afterAgent(run.id, crew, fixSettings, resumeFrom);
   }
 
   private async afterAgent(
     runId: string,
-    outcome: AgentOutcome,
+    crew: CrewOutcome,
     fixSettings: FixSettings,
+    resumeFrom?: RunStatus,
   ): Promise<void> {
+    const { outcome } = crew;
     const run = await this.deps.runs.get(runId);
     switch (outcome.kind) {
       case 'cancelled':
@@ -447,6 +468,13 @@ export class FixService {
         return;
       case 'error':
         await this.fail(runId, outcome.message);
+        return;
+      case 'yielded':
+        // Only the worker yields; the coordinator never does. Treat it like a reply to stay safe.
+        await this.waitForOperator(run, outcome.lastText, crew.delegated, resumeFrom);
+        return;
+      case 'replied':
+        await this.waitForOperator(run, outcome.text, crew.delegated, resumeFrom);
         return;
       case 'finished':
         break;
@@ -473,6 +501,31 @@ export class FixService {
       EXTRA_AWAITING_TTL_MS,
     );
     await this.emitNotification('fix.awaiting_approval', await this.deps.runs.get(runId));
+  }
+
+  /**
+   * The coordinator ended its turn with a plain message. A message that only asked something
+   * returns the run to the state it had; anything else leaves it waiting for the operator.
+   */
+  private async waitForOperator(
+    run: RunRow,
+    text: string,
+    delegated: boolean,
+    resumeFrom?: RunStatus,
+  ): Promise<void> {
+    if (!delegated && (resumeFrom === 'completed' || resumeFrom === 'awaiting_approval')) {
+      await this.finishStatus(
+        run.id,
+        resumeFrom,
+        resumeFrom === 'completed' ? 'Answered' : 'Ready for approval',
+        resumeFrom === 'awaiting_approval' ? EXTRA_AWAITING_TTL_MS : 0,
+      );
+      return;
+    }
+    await this.finishStatus(run.id, 'waiting', 'Waiting for your answer', EXTRA_AWAITING_TTL_MS);
+    if (resumeFrom === undefined) {
+      await this.emitNotification('fix.needs_input', await this.deps.runs.get(run.id), text);
+    }
   }
 
   private async publish(run: RunRow): Promise<void> {
@@ -619,6 +672,17 @@ export class FixService {
     await this.deps.git.remove(this.workspaceDir(run.id));
     await this.deps.runs.update(run.id, { sandboxState: 'destroyed', sandboxExpiresAt: null });
     await this.deps.runs.appendEvent(run.id, { type: 'note', text: 'Sandbox removed' });
+    // Without its sandbox a run that waits for the operator can never continue and would block
+    // the application for good.
+    const current = await this.deps.runs.get(run.id);
+    if (current.status === 'waiting' || current.status === 'awaiting_approval') {
+      await this.deps.runs.update(run.id, { status: 'cancelled', finishedAt: this.deps.clock() });
+      await this.deps.runs.appendEvent(run.id, {
+        type: 'status',
+        status: 'cancelled',
+        message: 'The sandbox was removed',
+      });
+    }
   }
 
   private async finishCancelled(run: RunRow): Promise<void> {
@@ -656,7 +720,7 @@ export class FixService {
     const run = await this.deps.runs.get(runId);
     await this.deps.runs.update(runId, {
       status,
-      finishedAt: status === 'awaiting_approval' ? null : now,
+      finishedAt: status === 'awaiting_approval' || status === 'waiting' ? null : now,
       sandboxExpiresAt: run.sandboxState === 'active' ? new Date(now.getTime() + ttl) : null,
     });
     await this.deps.runs.appendEvent(runId, { type: 'status', status, message });
@@ -672,9 +736,10 @@ export class FixService {
   }
 
   private async emitNotification(
-    event: 'fix.started' | 'fix.awaiting_approval' | 'fix.pr_created' | 'fix.failed',
+    event:
+      'fix.started' | 'fix.awaiting_approval' | 'fix.pr_created' | 'fix.failed' | 'fix.needs_input',
     run: RunRow,
-    error?: string,
+    detail?: string,
   ): Promise<void> {
     const resource = await this.deps.resources.get(run.resourceId);
     const brief: RunBrief = {
@@ -685,12 +750,22 @@ export class FixService {
       prUrl: run.prUrl,
     };
     if (event === 'fix.failed')
-      await this.deps.notifications.emit({ event, run: brief, error: error ?? 'Unknown error' });
+      await this.deps.notifications.emit({ event, run: brief, error: detail ?? 'Unknown error' });
+    else if (event === 'fix.needs_input')
+      await this.deps.notifications.emit({
+        event,
+        run: brief,
+        question: truncateMiddle(detail ?? '', 600),
+      });
     else await this.deps.notifications.emit({ event, run: brief });
   }
 
-  private enqueue(runId: string, phase: 'run' | 'publish'): Promise<boolean> {
-    const payload: FixJobPayload = { runId, phase };
+  private enqueue(
+    runId: string,
+    phase: 'run' | 'publish',
+    resumeFrom?: RunStatus,
+  ): Promise<boolean> {
+    const payload: FixJobPayload = { runId, phase, ...(resumeFrom ? { resumeFrom } : {}) };
     return this.deps.queue.enqueue(FIX_JOB, payload, { dedupeKey: `fix:${runId}:${phase}` });
   }
 

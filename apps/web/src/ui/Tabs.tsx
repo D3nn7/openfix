@@ -17,7 +17,7 @@ export function Tabs<T extends string>({ items, value, onChange, label }: TabsPr
     <ShadTabs value={value} onValueChange={(next) => onChange(next as T)}>
       <TabsList aria-label={label} className="h-auto flex-wrap justify-start">
         {items.map((item) => (
-          <TabsTrigger key={item.id} value={item.id} className="px-3.5">
+          <TabsTrigger key={item.id} value={item.id} className="px-2 sm:px-3.5">
             {item.label}
           </TabsTrigger>
         ))}

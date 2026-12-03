@@ -1,4 +1,5 @@
 import {
+  PLATFORM_AUTHORS,
   runEventSchema,
   type Run,
   type RunEvent,
@@ -6,12 +7,11 @@ import {
   type RunStatus,
   type SandboxState,
 } from '@openfix/shared';
-import { and, asc, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, notInArray, sql } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { fixRunFindings, fixRuns, resources, runEvents } from '../../platform/db/schema';
 import { notFound } from '../../platform/errors';
-import { OPENFIX_AUTHOR } from './conversation';
 
 export type RunRow = typeof fixRuns.$inferSelect;
 type RunInsert = typeof fixRuns.$inferInsert;
@@ -145,7 +145,7 @@ export class RunsRepo {
           eq(runEvents.runId, runId),
           gt(runEvents.id, cursor),
           eq(runEvents.type, 'user'),
-          sql`${runEvents.payload}->>'author' <> ${OPENFIX_AUTHOR}`,
+          notInArray(sql`${runEvents.payload}->>'author'`, [...PLATFORM_AUTHORS]),
         ),
       )
       .orderBy(asc(runEvents.id));
@@ -169,7 +169,7 @@ export class RunsRepo {
       .where(
         and(
           eq(fixRuns.resourceId, resourceId),
-          inArray(fixRuns.status, [...ACTIVE_STATUSES, 'awaiting_approval']),
+          inArray(fixRuns.status, [...ACTIVE_STATUSES, 'awaiting_approval', 'waiting']),
         ),
       )
       .limit(1);

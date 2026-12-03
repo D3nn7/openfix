@@ -43,6 +43,7 @@ function harness(llm: LlmClient, overrides: Partial<AgentDeps> = {}) {
     },
   };
   const deps: AgentDeps = {
+    agent: 'coordinator',
     llm,
     tools,
     emit: async (event) => {
@@ -136,6 +137,55 @@ describe('runAgent', () => {
     );
     const { deps } = harness(llm);
     expect(await runAgent(deps, { ...config, maxSteps: 3 })).toEqual({ kind: 'max_steps' });
+  });
+
+  it('tags every event with the agent that produced it', async () => {
+    const llm = scriptedLlm([
+      { text: 'on it', toolCalls: [toolCall('1', 'bash')], stopReason: 'tool_use' },
+      { toolCalls: [toolCall('2', 'finish')], stopReason: 'tool_use' },
+    ]);
+    const { deps, events } = harness(llm, { agent: 'worker' });
+    await runAgent(deps, config);
+    const owned = events.filter((event) => event.type !== 'status' && event.type !== 'note');
+    expect(owned.length).toBeGreaterThan(0);
+    for (const event of owned) expect(event).toMatchObject({ agent: 'worker' });
+  });
+
+  it('ends the turn with a reply when the agent is interactive', async () => {
+    const llm = scriptedLlm([{ text: 'Should I also touch the lockfile?' }]);
+    const { deps, events } = harness(llm);
+    const outcome = await runAgent(deps, { ...config, interactive: true });
+    expect(outcome).toEqual({ kind: 'replied', text: 'Should I also touch the lockfile?' });
+    expect(events.filter((event) => event.type === 'user')).toHaveLength(0);
+  });
+
+  it('still nudges a silent interactive agent that has nothing to say', async () => {
+    const llm = scriptedLlm([{ text: '' }, { toolCalls: [toolCall('1', 'finish')] }]);
+    const { deps } = harness(llm);
+    const outcome = await runAgent(deps, { ...config, interactive: true });
+    expect(outcome.kind).toBe('finished');
+  });
+
+  it('names the finish tool of the agent in the nudge', async () => {
+    const llm = scriptedLlm([{ text: 'a' }, { text: 'b' }, { text: 'c' }]);
+    const { deps, events } = harness(llm);
+    await runAgent(deps, { ...config, finishTool: 'report' });
+    const nudge = events.find((event) => event.type === 'user');
+    expect(nudge?.type === 'user' && nudge.text).toContain('call the report tool');
+  });
+
+  it('yields before the next step when asked to, keeping the last text', async () => {
+    const llm = scriptedLlm([
+      { text: 'step one', toolCalls: [toolCall('1', 'bash')], stopReason: 'tool_use' },
+    ]);
+    let checks = 0;
+    const { deps, executed } = harness(llm, { shouldYield: async () => (checks += 1) > 1 });
+    expect(await runAgent(deps, config)).toEqual({
+      kind: 'yielded',
+      steps: 1,
+      lastText: 'step one',
+    });
+    expect(executed).toEqual(['bash']);
   });
 
   it('reports LLM failures as an error outcome', async () => {

@@ -43,6 +43,7 @@ export const RUN_STATUS_META: Record<RunStatus, { label: string; tone: DotTone }
   running: { label: 'running', tone: 'busy' },
   finalizing: { label: 'finalizing', tone: 'busy' },
   awaiting_approval: { label: 'awaiting approval', tone: 'warn' },
+  waiting: { label: 'waiting for you', tone: 'warn' },
   completed: { label: 'completed', tone: 'ok' },
   failed: { label: 'failed', tone: 'error' },
   cancelled: { label: 'cancelled', tone: 'idle' },

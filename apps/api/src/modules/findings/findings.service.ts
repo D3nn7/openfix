@@ -7,7 +7,7 @@ import { conflict, notFound } from '../../platform/errors';
 import type { SourceSnapshot } from '../sources/source';
 import { ingestSnapshot, type IngestResult } from './ingest';
 
-const OPEN_RUN_STATUSES = sql`('queued', 'provisioning', 'running', 'finalizing', 'awaiting_approval')`;
+const OPEN_RUN_STATUSES = sql`('queued', 'provisioning', 'running', 'finalizing', 'awaiting_approval', 'waiting')`;
 
 export class FindingsService {
   constructor(

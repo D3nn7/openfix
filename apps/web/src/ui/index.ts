@@ -6,6 +6,7 @@ export { Dialog } from './Dialog';
 export { Field, Input, Select, Textarea } from './Field';
 export { useReducedMotion, useTicker } from './motion';
 export { linkClass } from './links';
+export { Markdown } from './Markdown';
 export { PageHead } from './PageHead';
 export { Panel } from './Panel';
 export { ProgressBar } from './ProgressBar';

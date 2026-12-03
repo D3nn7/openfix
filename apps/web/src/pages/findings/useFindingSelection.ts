@@ -22,7 +22,12 @@ export function useFindingSelection(
     () =>
       new Set(
         (runs.data ?? [])
-          .filter((run) => isRunActive(run.status) || run.status === 'awaiting_approval')
+          .filter(
+            (run) =>
+              isRunActive(run.status) ||
+              run.status === 'awaiting_approval' ||
+              run.status === 'waiting',
+          )
           .map((run) => run.resourceId),
       ),
     [runs.data],

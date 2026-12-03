@@ -22,6 +22,7 @@ export type NotificationPayload =
   | { event: 'check.failed'; sourceName: string; error: string }
   | { event: 'fix.started'; run: RunBrief }
   | { event: 'fix.awaiting_approval'; run: RunBrief }
+  | { event: 'fix.needs_input'; run: RunBrief; question: string }
   | { event: 'fix.pr_created'; run: RunBrief }
   | { event: 'fix.failed'; run: RunBrief; error: string }
   | { event: 'fix.limit_reached'; limit: number };
@@ -97,6 +98,12 @@ export function formatNotification(
         body: [payload.run.summary ?? '', link(`/runs/${payload.run.id}`)]
           .filter(Boolean)
           .join('\n\n'),
+        type: 'warning',
+      };
+    case 'fix.needs_input':
+      return {
+        title: `OpenFix: fix for ${payload.run.resourceName} needs your input`,
+        body: `${payload.question}\n\n${link(`/runs/${payload.run.id}`)}`,
         type: 'warning',
       };
     case 'fix.pr_created':
