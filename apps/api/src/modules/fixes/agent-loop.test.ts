@@ -1,0 +1,147 @@
+import type { RunEvent } from '@openfix/shared';
+import { describe, expect, it } from 'vitest';
+import type { LlmClient, LlmRequest, LlmResponse, ToolCall } from '../llm/types';
+import { runAgent, type AgentDeps } from './agent-loop';
+import type { ToolExecutor } from './tools';
+
+const usage = { inputTokens: 1, outputTokens: 1 };
+
+function scriptedLlm(
+  responses: Array<Partial<LlmResponse>>,
+): LlmClient & { requests: LlmRequest[] } {
+  const requests: LlmRequest[] = [];
+  return {
+    requests,
+    async complete(request) {
+      requests.push({ ...request, messages: structuredClone(request.messages) });
+      const next = responses[requests.length - 1];
+      if (!next) throw new Error('script exhausted');
+      return { text: '', toolCalls: [], stopReason: 'end', usage, ...next };
+    },
+  };
+}
+
+function toolCall(id: string, name: string, input: Record<string, unknown> = {}): ToolCall {
+  return { id, name, input };
+}
+
+function harness(llm: LlmClient, overrides: Partial<AgentDeps> = {}) {
+  const events: RunEvent[] = [];
+  const executed: string[] = [];
+  const tools: ToolExecutor = {
+    definitions: () => [],
+    async execute(call) {
+      executed.push(call.name);
+      if (call.name === 'finish') {
+        return {
+          output: 'Finished.',
+          isError: false,
+          finish: { success: true, summary: String(call.input.summary ?? 'done') },
+        };
+      }
+      return { output: `ran ${call.name}`, isError: false };
+    },
+  };
+  const deps: AgentDeps = {
+    llm,
+    tools,
+    emit: async (event) => {
+      events.push(event);
+    },
+    pullUserMessages: async () => [],
+    isCancelled: async () => false,
+    ...overrides,
+  };
+  return { deps, events, executed };
+}
+
+const config = {
+  system: 'sys',
+  history: [{ role: 'user' as const, text: 'task' }],
+  maxSteps: 10,
+  maxTokens: 100,
+  temperature: 0,
+};
+
+describe('runAgent', () => {
+  it('executes tool calls until finish is called', async () => {
+    const llm = scriptedLlm([
+      { text: 'checking', toolCalls: [toolCall('1', 'bash')], stopReason: 'tool_use' },
+      { toolCalls: [toolCall('2', 'finish', { summary: 'fixed' })], stopReason: 'tool_use' },
+    ]);
+    const { deps, events, executed } = harness(llm);
+    const outcome = await runAgent(deps, config);
+    expect(outcome).toEqual({ kind: 'finished', success: true, summary: 'fixed' });
+    expect(executed).toEqual(['bash', 'finish']);
+    expect(events.map((event) => event.type)).toEqual([
+      'usage',
+      'assistant',
+      'tool_call',
+      'tool_result',
+      'usage',
+      'tool_call',
+      'tool_result',
+    ]);
+    const second = llm.requests[1];
+    expect(second?.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
+  });
+
+  it('nudges a reply without tool calls and finishes after repeated silence', async () => {
+    const llm = scriptedLlm([{ text: 'a' }, { text: 'b' }, { text: 'all good' }]);
+    const { deps, events } = harness(llm);
+    const outcome = await runAgent(deps, config);
+    expect(outcome).toEqual({ kind: 'finished', success: true, summary: 'all good' });
+    expect(events.filter((event) => event.type === 'user')).toHaveLength(2);
+  });
+
+  it('asks the model to continue after a max_tokens cut', async () => {
+    const llm = scriptedLlm([
+      { text: 'partial', stopReason: 'max_tokens' },
+      { toolCalls: [toolCall('1', 'finish')], stopReason: 'tool_use' },
+    ]);
+    const { deps } = harness(llm);
+    const outcome = await runAgent(deps, config);
+    expect(outcome.kind).toBe('finished');
+    expect(llm.requests[1]?.messages.at(-1)).toMatchObject({ role: 'user' });
+  });
+
+  it('injects user chat messages before the next model call', async () => {
+    const llm = scriptedLlm([
+      { toolCalls: [toolCall('1', 'bash')], stopReason: 'tool_use' },
+      { toolCalls: [toolCall('2', 'finish')], stopReason: 'tool_use' },
+    ]);
+    const queue = [[], ['please also add a test']];
+    const { deps } = harness(llm, { pullUserMessages: async () => queue.shift() ?? [] });
+    await runAgent(deps, config);
+    const second = llm.requests[1]?.messages ?? [];
+    expect(
+      second.some((message) => message.role === 'user' && message.text.includes('add a test')),
+    ).toBe(true);
+  });
+
+  it('stops when cancelled', async () => {
+    const llm = scriptedLlm([{ toolCalls: [toolCall('1', 'bash')], stopReason: 'tool_use' }]);
+    let calls = 0;
+    const { deps, executed } = harness(llm, { isCancelled: async () => (calls += 1) > 1 });
+    expect(await runAgent(deps, config)).toEqual({ kind: 'cancelled' });
+    expect(executed).toEqual(['bash']);
+  });
+
+  it('gives up after max steps', async () => {
+    const llm = scriptedLlm(
+      Array.from({ length: 3 }, (_, index) => ({
+        toolCalls: [toolCall(String(index), 'bash')],
+        stopReason: 'tool_use' as const,
+      })),
+    );
+    const { deps } = harness(llm);
+    expect(await runAgent(deps, { ...config, maxSteps: 3 })).toEqual({ kind: 'max_steps' });
+  });
+
+  it('reports LLM failures as an error outcome', async () => {
+    const { deps } = harness(scriptedLlm([]));
+    const outcome = await runAgent(deps, config);
+    expect(outcome.kind).toBe('error');
+    expect(outcome.kind === 'error' && outcome.message).toContain('script exhausted');
+  });
+});

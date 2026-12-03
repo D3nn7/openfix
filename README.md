@@ -1,2 +1,101 @@
-# openfix
-OpenFix is a autonomous ai assisted code fix plattform.
+# OpenFix
+
+Autonomous, AI-assisted code fixing. OpenFix collects problems from your infrastructure (Coolify deployments and vulnerabilities today, SonarQube/SonarCloud next), notifies you via [Apprise](https://github.com/caronc/apprise), and fixes the code in isolated Docker sandboxes that end in GitHub pull requests.
+
+## Features
+
+- **Sources** – modular `IssueSource` interface; Coolify first (deployment health + vulnerabilities).
+- **Scheduler** – health checks every 15 min, security checks every 24 h (both configurable).
+- **Notifications** – any Apprise target, per-event selection (new findings, check failures, fix lifecycle, limits).
+- **Fix runs** – one sandbox container per run, agent loop with configurable LLM (OpenAI-compatible or Anthropic), general system prompt, live activity stream, diff and file browser, chat with the agent at any time.
+- **Auto-fix** – off by default; severity threshold, concurrency and daily limits.
+- **GitHub App** – created through the manifest flow in the UI, pull requests by default (can be switched to manual approval).
+- **Exclusions** – exclude applications/deployments from fixing (e.g. third-party apps).
+- **UI** – Claude-Code-style terminal look (JetBrains Mono, ASCII frames, keyboard navigation `g d`, `g f`, …).
+
+## Architecture
+
+```
+┌─────┐   /api    ┌─────┐        ┌──────────┐
+│ web │ ────────► │ api │ ─────► │ postgres │
+└─────┘           └──┬──┘        └────▲─────┘
+                     │ jobs           │
+                  ┌──▼────┐           │
+                  │worker │ ──────────┘
+                  └──┬────┘
+        ┌────────────┼───────────────┐
+        ▼            ▼               ▼
+   ┌────────┐  ┌─────────────┐  ┌──────────┐
+   │apprise │  │docker-proxy │  │ GitHub   │
+   └────────┘  └──────┬──────┘  └──────────┘
+                      ▼
+               sandbox containers (no secrets, own network)
+```
+
+| Path              | Purpose                                                                |
+| ----------------- | ---------------------------------------------------------------------- |
+| `packages/shared` | zod contracts (DTOs, enums, event catalog) shared by API and web       |
+| `apps/api`        | Fastify API + scheduler + job worker (`OPENFIX_ROLE=api\|worker\|all`) |
+| `apps/web`        | React + Vite UI                                                        |
+| `docker/`         | Dockerfiles for api/worker, web (nginx) and the sandbox image          |
+
+## Quick start (standalone)
+
+Requirements: Docker with Compose v2.
+
+```bash
+cp .env.example .env
+# set POSTGRES_PASSWORD (URL-safe, e.g. `openssl rand -hex 24`) and APP_URL
+docker compose up -d --build
+```
+
+Open `APP_URL` (default `http://localhost:8080`) and follow the setup wizard: admin account → Coolify source → notifications → LLM → GitHub App.
+
+`sandbox-image` builds the sandbox image on the Docker host and exits; that is expected.
+
+## Coolify
+
+1. Create a new resource from this repository with the **Docker Compose** build pack.
+2. Set the compose file location to `/docker-compose.coolify.yml`.
+3. Assign your domain to the `web` service (port 80). Coolify provides `SERVICE_URL_WEB` and `SERVICE_PASSWORD_POSTGRES`.
+4. Deploy and run the setup wizard.
+
+The stack mounts the host Docker socket **only** into `docker-proxy`; `api` and `worker` reach it over an internal network.
+
+## Configuration
+
+Everything day-to-day is configured in the UI (sources, schedule, notifications, LLM, prompt, auto-fix, GitHub App). Environment variables only cover infrastructure:
+
+| Variable                                  | Default                  | Description                                                                           |
+| ----------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| `OPENFIX_ROLE`                            | `all`                    | `api`, `worker` or `all`. Split roles require `DATABASE_URL`.                         |
+| `DATABASE_URL`                            | –                        | Postgres URL. Without it an embedded database in `DATA_DIR` is used.                  |
+| `DATA_DIR`                                | `./data`                 | Persistent data (secret key, embedded DB, workspaces). Shared by api and worker.      |
+| `SECRET_KEY`                              | –                        | Base64 of 32 bytes. Empty: a key file is created in `DATA_DIR`.                       |
+| `APP_URL`                                 | `http://localhost:8080`  | Public URL of the UI. Used for the Origin check, secure cookies and GitHub callbacks. |
+| `APPRISE_URL`                             | `http://apprise:8000`    | Apprise API.                                                                          |
+| `DOCKER_PROXY_HOST` / `DOCKER_PROXY_PORT` | `docker-proxy` / `2375`  | Docker socket proxy.                                                                  |
+| `SANDBOX_IMAGE`                           | `openfix-sandbox:latest` | Image used for fix sandboxes.                                                         |
+| `SANDBOX_NETWORK`                         | `openfix-sandbox`        | Network sandboxes join (created on demand).                                           |
+| `GITHUB_API_URL` / `GITHUB_WEB_URL`       | github.com               | Override for GitHub Enterprise Server.                                                |
+| `LOG_LEVEL`                               | `info`                   | pino log level.                                                                       |
+
+## Security model
+
+- Secrets (tokens, API keys, GitHub private key) are stored AES-256-GCM encrypted and never returned by the API.
+- Sandboxes receive **no secrets**: the worker clones with a short-lived installation token, copies the workspace into the container and applies the resulting patch itself. Containers run unprivileged with all capabilities dropped, memory/CPU/PID limits and `no-new-privileges`.
+- The Docker socket proxy exposes only containers, exec, images and networks. Access to it is still powerful; keep the `docker-api` network internal and do not publish the proxy port.
+- Sandboxes can reach the internet (package installs) but not the OpenFix services: they live in their own network.
+- Single admin account, cookie sessions, Origin check on state-changing requests, login rate limiting.
+
+## Development
+
+```bash
+pnpm install
+APP_URL=http://localhost:5173 pnpm dev   # API on :3000 (embedded database), web on :5173
+pnpm verify     # typecheck, lint, format check, tests, build
+```
+
+- Migrations: `pnpm db:generate` after schema changes.
+- New findings source: skill `add-source`. New notification event: skill `add-notification-event`.
+- Specialist agents (`.claude/agents`) and skills (`.claude/skills`) support backend, frontend, devops, testing and security review work; see `CLAUDE.md` for conventions.

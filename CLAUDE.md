@@ -1,0 +1,30 @@
+# OpenFix
+
+Autonomous, AI-assisted code fix platform. Collects problems (Coolify deployments, vulnerabilities, later SonarQube/SonarCloud), notifies via Apprise, and fixes code in isolated Docker sandboxes that end in GitHub pull requests.
+
+## Layout
+
+- `packages/shared` – zod contracts shared by API and web (single source of truth for DTOs, enums, event catalog)
+- `apps/api` – Fastify API, scheduler and job worker (same code base, role selected via `OPENFIX_ROLE=api|worker|all`)
+- `apps/web` – React + Vite UI (Claude Code look: JetBrains Mono, ASCII frames, animations)
+- `docker/` – Dockerfiles; `docker-compose.yml` (standalone), `docker-compose.coolify.yml` (Coolify)
+
+## Conventions
+
+- English code, identifiers and UI. Comments only when the why is non-obvious.
+- TypeScript strict, no `any`, no non-null assertions, no `console` (use the logger).
+- Feature modules under `apps/api/src/modules/<name>`: `*.routes.ts` (HTTP only), `*.service.ts` (logic), `*.repo.ts` (DB), ports as interfaces next to their consumer.
+- Validate every boundary with zod schemas from `@openfix/shared`.
+- Secrets are never returned by the API; they are stored AES-256-GCM encrypted. The sandbox never receives secrets.
+- New findings sources implement `IssueSource` (see skill `add-source`). New notification events go into the shared event catalog (skill `add-notification-event`).
+- UI: reuse components in `apps/web/src/ui`; follow skill `ui-design`.
+
+## Commands
+
+- `pnpm verify` – typecheck, lint, format check, tests, build (run before every commit)
+- `pnpm --filter @openfix/api db:generate` – generate a migration after schema changes
+- `pnpm dev` – API + web in watch mode
+
+## Agents and skills
+
+Specialist agents live in `.claude/agents`, skills in `.claude/skills`. Use `code-reviewer` and `security-reviewer` before finishing larger changes.
