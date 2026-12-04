@@ -11,6 +11,7 @@ const fixPayload = z.object({ runId: z.uuid(), phase: z.enum(['run', 'publish'])
 
 const SCHEDULER_MS = 30_000;
 const MAINTENANCE_MS = 60_000;
+const PULL_REQUEST_MS = 5 * 60_000;
 const AUTOFIX_MS = 5 * 60_000;
 const ORPHAN_MS = 10 * 60_000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -64,6 +65,7 @@ export function createWorker(container: Container): Worker {
       });
       every(AUTOFIX_MS, 'autofix', () => autofix.evaluate());
       every(ORPHAN_MS, 'orphans', () => fixes.reconcileOrphans());
+      every(PULL_REQUEST_MS, 'pull-requests', () => fixes.syncPullRequests());
       logger.info('worker started');
     },
     async stop() {

@@ -8,7 +8,10 @@ export const RUN_STATUSES = [
   'finalizing',
   'awaiting_approval',
   'waiting',
+  // `completed` means the pull request is open. A sync moves it on once GitHub reports the outcome.
   'completed',
+  'merged',
+  'closed',
   'failed',
   'cancelled',
 ] as const;

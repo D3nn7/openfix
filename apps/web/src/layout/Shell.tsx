@@ -1,18 +1,29 @@
 import {
-  Activity,
-  Bell,
   Bug,
+  ChevronsUpDown,
   LayoutDashboard,
   LogOut,
   Package,
+  Palette,
   Settings as SettingsIcon,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { version } from '../../package.json';
-import { useAuthActions, useDashboard, useHealth, useMe } from '../api/hooks';
-import { Button } from '@/components/ui/button';
+import { useAuthActions, useDashboard, useMe, useRuns } from '../api/hooks';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Kbd } from '@/components/ui/kbd';
 import {
   Sidebar,
@@ -20,7 +31,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -28,19 +38,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
-  SidebarSeparator,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar';
-import { StatusDot, ThemeToggle, type DotTone } from '../ui';
+import { needsYou } from '../lib/run';
+import { ThemeRadioItems } from '../ui';
 import { LogoMark } from '../ui/Logo';
 import { useGoToShortcuts } from './shortcuts';
-
-const STATUS_TONE: Record<string, DotTone> = {
-  ok: 'ok',
-  warn: 'warn',
-  error: 'error',
-  unconfigured: 'unconfigured',
-};
 
 interface NavItem {
   to: string;
@@ -50,27 +54,70 @@ interface NavItem {
   count: number | null;
 }
 
+function UserMenu() {
+  const me = useMe();
+  const { logout } = useAuthActions();
+  const { isMobile } = useSidebar();
+  const email = me.data?.email ?? '';
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg" aria-label="Account menu">
+              <Avatar className="size-8 rounded-md">
+                <AvatarFallback className="rounded-md bg-primary text-sm font-semibold text-white uppercase">
+                  {email.charAt(0) || '?'}
+                </AvatarFallback>
+              </Avatar>
+              <span className="min-w-0 flex-1 truncate text-sm" title={email}>
+                {email}
+              </span>
+              <ChevronsUpDown className="ml-auto size-4 text-sidebar-foreground/60" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side={isMobile ? 'bottom' : 'right'} align="end" className="w-56">
+            <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
+              {email}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Palette /> Theme
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <ThemeRadioItems />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={logout.isPending} onSelect={() => logout.mutate()}>
+              <LogOut /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 export function Shell() {
   useGoToShortcuts();
-  const me = useMe();
   const dashboard = useDashboard();
-  const health = useHealth();
-  const { logout } = useAuthActions();
+  const runs = useRuns();
   const location = useLocation();
+  const fullBleed = /^\/runs\/[^/]+$/.test(location.pathname);
 
   const openFindings = Object.values(dashboard.data?.openBySeverity ?? {}).reduce(
     (sum, value) => sum + value,
     0,
   );
-  const activeRuns = dashboard.data?.runs.active ?? 0;
-  const attention = (health.data ?? []).filter((component) => component.status !== 'ok');
+  const waitingRuns = (runs.data ?? []).filter(needsYou).length;
 
   const nav: NavItem[] = [
-    { to: '/dashboard', label: 'Dashboard', hint: 'd', icon: LayoutDashboard, count: null },
+    { to: '/overview', label: 'Overview', hint: 'o', icon: LayoutDashboard, count: null },
     { to: '/findings', label: 'Findings', hint: 'f', icon: Bug, count: openFindings || null },
     { to: '/applications', label: 'Applications', hint: 'a', icon: Package, count: null },
-    { to: '/runs', label: 'Fix runs', hint: 'r', icon: Wrench, count: activeRuns || null },
-    { to: '/notifications', label: 'Notifications', hint: 'n', icon: Bell, count: null },
+    { to: '/runs', label: 'Runs', hint: 'r', icon: Wrench, count: waitingRuns || null },
     { to: '/settings', label: 'Settings', hint: 's', icon: SettingsIcon, count: null },
   ];
 
@@ -100,7 +147,7 @@ export function Shell() {
                         <span>{item.label}</span>
                         <span
                           aria-hidden="true"
-                          className="ml-auto hidden items-center gap-0.5 group-hover/nav:flex md:group-hover/nav:flex"
+                          className="ml-auto hidden items-center gap-0.5 group-hover/nav:flex"
                         >
                           <Kbd className="bg-sidebar-foreground/10 text-sidebar-foreground/80">
                             g
@@ -111,65 +158,23 @@ export function Shell() {
                         </span>
                       </NavLink>
                     </SidebarMenuButton>
-                    {item.count ? <SidebarMenuBadge>{item.count}</SidebarMenuBadge> : null}
+                    {item.count ? (
+                      <SidebarMenuBadge
+                        aria-label={
+                          item.to === '/runs' ? `${item.count} waiting for you` : undefined
+                        }
+                      >
+                        {item.count}
+                      </SidebarMenuBadge>
+                    ) : null}
                   </SidebarMenuItem>
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          <SidebarSeparator />
-          <SidebarGroup>
-            <SidebarGroupLabel className="gap-1.5">
-              <Activity className="size-3.5" /> System
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <ul aria-label="System status" className="grid gap-1 px-2 text-sm">
-                {health.data && attention.length === 0 ? (
-                  <li className="flex items-center gap-2 text-sidebar-foreground/75">
-                    <StatusDot tone="ok" label="ok" />
-                    <span>All systems ok</span>
-                  </li>
-                ) : null}
-                {attention.map((component) => (
-                  <li
-                    key={component.id}
-                    title={component.detail}
-                    className="flex items-center gap-2 truncate text-sidebar-foreground/75"
-                  >
-                    <StatusDot
-                      tone={STATUS_TONE[component.status] ?? 'idle'}
-                      label={component.status}
-                    />
-                    <span className="truncate">{component.label}</span>
-                  </li>
-                ))}
-              </ul>
-            </SidebarGroupContent>
-          </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="gap-2 border-t p-3">
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center rounded-md bg-primary text-sm font-semibold text-white uppercase"
-            >
-              {me.data?.email.charAt(0) ?? '?'}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-sm" title={me.data?.email}>
-              {me.data?.email}
-            </span>
-            <ThemeToggle className="text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              aria-label="Log out"
-              disabled={logout.isPending}
-              onClick={() => logout.mutate()}
-            >
-              <LogOut className="size-4" />
-            </Button>
-          </div>
+        <SidebarFooter className="border-t p-3">
+          <UserMenu />
         </SidebarFooter>
       </Sidebar>
       <SidebarInset className="min-w-0">
@@ -178,14 +183,21 @@ export function Shell() {
           <LogoMark className="size-6" />
           <span className="text-base font-semibold tracking-tight">OpenFix</span>
         </div>
-        <main className="mx-auto w-full max-w-6xl px-4 py-8 md:px-8">
-          <div
-            key={location.pathname.split('/')[1] ?? ''}
-            className="grid animate-rise grid-cols-1 gap-6"
-          >
+        {fullBleed ? (
+          // The run page is a workspace: it fills the height and scrolls inside its own panels.
+          <div className="flex h-[calc(100svh-3rem)] min-w-0 flex-col md:h-svh">
             <Outlet />
           </div>
-        </main>
+        ) : (
+          <main className="mx-auto w-full max-w-6xl px-4 py-8 md:px-8">
+            <div
+              key={location.pathname.split('/')[1] ?? ''}
+              className="grid animate-rise grid-cols-1 gap-6"
+            >
+              <Outlet />
+            </div>
+          </main>
+        )}
       </SidebarInset>
     </SidebarProvider>
   );

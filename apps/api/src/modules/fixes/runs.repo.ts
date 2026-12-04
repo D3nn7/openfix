@@ -7,7 +7,7 @@ import {
   type RunStatus,
   type SandboxState,
 } from '@openfix/shared';
-import { and, asc, desc, eq, gt, inArray, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, notInArray, sql } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { fixRunFindings, fixRuns, resources, runEvents } from '../../platform/db/schema';
@@ -174,6 +174,16 @@ export class RunsRepo {
       )
       .limit(1);
     return row ?? null;
+  }
+
+  /** Runs whose pull request has not been seen as merged or closed yet. */
+  async withOpenPullRequest(limit: number): Promise<RunRow[]> {
+    return this.db
+      .select()
+      .from(fixRuns)
+      .where(and(eq(fixRuns.status, 'completed'), isNotNull(fixRuns.prNumber)))
+      .orderBy(desc(fixRuns.createdAt))
+      .limit(limit);
   }
 
   async countActive(): Promise<number> {

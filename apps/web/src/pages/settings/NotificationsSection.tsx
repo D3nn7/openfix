@@ -9,20 +9,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { useNotificationLog, useTargetActions, useTargets } from '../api/hooks';
-import { TargetForm } from '../forms/TargetForm';
-import { relativeTime } from '../lib/format';
+import { useNotificationLog, useTargetActions, useTargets } from '../../api/hooks';
+import { TargetForm } from '../../forms/TargetForm';
+import { relativeTime } from '../../lib/format';
 import {
   Button,
   ConfirmButton,
   Dialog,
   EmptyState,
-  PageHead,
   Panel,
   QueryBoundary,
   Toggle,
   useToast,
-} from '../ui';
+} from '../../ui';
 
 const EVENT_LABEL = new Map<string, string>(
   NOTIFICATION_EVENTS.map((event) => [event.id, event.label]),
@@ -88,23 +87,23 @@ function TargetRow({
   );
 }
 
-export function NotificationsPage() {
+export function NotificationsSection() {
   const targets = useTargets();
   const log = useNotificationLog();
   const [editing, setEditing] = useState<NotificationTarget | 'new' | null>(null);
 
   return (
     <>
-      <PageHead
-        title="Notifications"
-        sub="Delivered through Apprise. Every target picks the events it wants."
+      <Panel
+        title="Targets"
+        description="Delivered through Apprise. Every target picks the events it wants."
+        flush
         actions={
-          <Button variant="primary" onClick={() => setEditing('new')}>
+          <Button small variant="primary" onClick={() => setEditing('new')}>
             Add target
           </Button>
         }
-      />
-      <Panel title="Targets" flush>
+      >
         <QueryBoundary query={targets}>
           {(targets.data ?? []).length === 0 ? (
             <EmptyState>No target yet. Add one to get alerts about findings and fixes.</EmptyState>
@@ -147,7 +146,9 @@ export function NotificationsPage() {
                       {relativeTime(entry.createdAt)}
                     </TableCell>
                     <TableCell>{entry.targetName}</TableCell>
-                    <TableCell className="text-muted-foreground">{entry.event}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {EVENT_LABEL.get(entry.event) ?? entry.event}
+                    </TableCell>
                     <TableCell className="pr-5 whitespace-normal">
                       {entry.title}
                       {entry.error ? (

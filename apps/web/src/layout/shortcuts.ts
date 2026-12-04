@@ -2,11 +2,10 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 export const NAV_SHORTCUTS: Record<string, string> = {
-  d: '/dashboard',
+  o: '/overview',
   f: '/findings',
   a: '/applications',
   r: '/runs',
-  n: '/notifications',
   s: '/settings',
 };
 

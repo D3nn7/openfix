@@ -30,14 +30,26 @@ export type ChatItem =
   | { kind: 'coordinator'; id: number; text: string }
   | Delegation
   | { kind: 'review'; id: number; entries: string[] }
-  | { kind: 'summary'; id: number; text: string }
   | { kind: 'status'; id: number; status: RunStatus; message: string | undefined }
   | { kind: 'note'; id: number; text: string }
   | { kind: 'error'; id: number; message: string };
 
 const REVIEW_TOOLS = new Set(['read_file', 'list_files', 'show_changes']);
-/** Progress states the typing indicator already covers, and notes the header and logs show. */
-const QUIET_STATUSES = new Set<RunStatus>(['queued', 'provisioning', 'running', 'finalizing']);
+/**
+ * Statuses the chat does not repeat: progress the typing indicator covers, and outcomes the
+ * header badge and the result card show.
+ */
+const QUIET_STATUSES = new Set<RunStatus>([
+  'queued',
+  'provisioning',
+  'running',
+  'finalizing',
+  'waiting',
+  'awaiting_approval',
+  'completed',
+  'merged',
+  'closed',
+]);
 const QUIET_NOTE = /^(Sandbox |Pull request created)/;
 const REPORT_PREFIX = /^Worker report \((success|failed)\):\n?/;
 
@@ -120,10 +132,6 @@ export function buildChat(records: RunEventRecord[]): ChatItem[] {
           delegations.set(event.id, delegation);
           open = delegation;
           items.push(delegation);
-        } else if (event.name === 'finish') {
-          const summary = typeof event.input['summary'] === 'string' ? event.input['summary'] : '';
-          if (event.input['success'] !== false && summary.trim())
-            items.push({ kind: 'summary', id, text: summary });
         } else if (REVIEW_TOOLS.has(event.name)) {
           const entry = `${event.name === 'show_changes' ? 'changes' : toolSummary(event.name, event.input)}`;
           const last = items.at(-1);

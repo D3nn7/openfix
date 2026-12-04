@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-type ThemeChoice = 'light' | 'dark' | 'system';
+export type ThemeChoice = 'light' | 'dark' | 'system';
 const STORAGE_KEY = 'openfix-theme';
 
 function readChoice(): ThemeChoice {
@@ -79,5 +79,26 @@ export function ThemeToggle({ className }: { className?: string }) {
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Theme choice as radio items for use inside a dropdown menu. */
+export function ThemeRadioItems() {
+  const [choice, setChoice] = useTheme();
+  return (
+    <DropdownMenuRadioGroup
+      value={choice}
+      onValueChange={(value) => setChoice(value as ThemeChoice)}
+    >
+      <DropdownMenuRadioItem value="light">
+        <Sun /> Light
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="dark">
+        <Moon /> Dark
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="system">
+        <Monitor /> System
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
   );
 }

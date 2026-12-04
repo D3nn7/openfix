@@ -22,7 +22,7 @@ Open <http://localhost:5173>. The first visit starts the onboarding.
 | LLM           | Provider, base URL, model and API key                                                                                                                                    |
 | GitHub App    | Created via GitHub's manifest flow. GitHub redirects your browser back to `http://localhost:5173`, so localhost works. Install the App on a throwaway repository you own |
 
-Then use it: **Check now** on the dashboard collects findings, **Fix** on a finding starts a run, `docker ps --filter label=openfix.managed=true` shows the sandbox, and the run page shows the chat with the coordinator (the worker's steps fold into one card per delegation), the raw coordinator and worker logs, the diff and the file browser.
+Then use it: **Check now** on the overview collects findings, **Fix** on an application's findings starts a run, `docker ps --filter label=openfix.managed=true` shows the sandbox, and the run page shows the chat with the coordinator at full height (the worker's steps fold into one card per delegation) and a side panel with the per-file diff (Changes), the file browser (Files) and the raw coordinator and worker logs (Logs). After the pull request is merged on GitHub the run switches from **PR open** to **Merged**.
 
 ## What runs where
 
@@ -72,7 +72,7 @@ Tests need no Docker, no Postgres and no network: the database is in-memory PGli
 | Login or saving fails with 403                  | `APP_URL` does not match the URL in the browser (scheme, host and port)                                                              |
 | API fails at start with a connection error      | Infra is not running: `pnpm dev:infra`                                                                                               |
 | Port 5432, 8000 or 2375 already in use          | Stop the other service (a local Postgres is the usual one)                                                                           |
-| Dashboard: "Sandbox runtime" unreachable        | Docker is not running or the proxy container is down. On macOS enable "Allow the default Docker socket to be used" in Docker Desktop |
+| Overview: "Sandbox runtime" unreachable         | Docker is not running or the proxy container is down. On macOS enable "Allow the default Docker socket to be used" in Docker Desktop |
 | Fix run fails with "image not found"            | `docker compose -f docker-compose.dev.yml build sandbox-image`                                                                       |
 | `401` in the browser console before login       | Expected, the UI checks the session on load                                                                                          |
 | Everything looks stale after switching branches | `pnpm dev:reset` and onboard again                                                                                                   |

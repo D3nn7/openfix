@@ -77,6 +77,7 @@ export interface FixDeps {
 }
 
 const EXTRA_AWAITING_TTL_MS = 24 * 60 * 60 * 1000;
+const FINAL_STATUSES: readonly RunStatus[] = ['completed', 'merged', 'closed', 'cancelled'];
 /** A message wakes a run in one of these states; `waiting` means the coordinator asked the operator. */
 const RESUMABLE_STATUSES: readonly RunStatus[] = [
   'completed',
@@ -192,6 +193,10 @@ export class FixService {
   async postMessage(id: string, text: string, author: string): Promise<void> {
     const run = await this.deps.runs.get(id);
     if (run.status === 'cancelled') throw conflict('This run was cancelled');
+    if (run.status === 'merged' || run.status === 'closed')
+      throw conflict(
+        'The pull request of this run is closed. Start a new fix run from the findings.',
+      );
     const resumable = RESUMABLE_STATUSES.includes(run.status as RunStatus);
     if (resumable && run.sandboxState !== 'active') {
       throw conflict(
@@ -217,7 +222,7 @@ export class FixService {
 
   async cancel(id: string): Promise<Run> {
     const run = await this.deps.runs.get(id);
-    if (run.status === 'cancelled' || run.status === 'completed') return this.deps.runs.getDto(id);
+    if (FINAL_STATUSES.includes(run.status as RunStatus)) return this.deps.runs.getDto(id);
     if (run.status === 'queued' || RESUMABLE_STATUSES.includes(run.status as RunStatus)) {
       await this.finishCancelled(run);
     } else {
@@ -335,6 +340,29 @@ export class FixService {
       this.deps.logger.error({ err: error, runId: run.id }, 'fix run failed');
       await this.fail(run.id, errorMessage(error));
     }
+  }
+
+  /** Moves runs on once GitHub reports their pull request as merged or closed. */
+  async syncPullRequests(): Promise<number> {
+    let changed = 0;
+    for (const run of await this.deps.runs.withOpenPullRequest(100)) {
+      if (run.prNumber === null) continue;
+      try {
+        const state = await this.deps.github.pullRequestState(run.repoFullName, run.prNumber);
+        if (state === 'open') continue;
+        const status: RunStatus = state === 'merged' ? 'merged' : 'closed';
+        await this.deps.runs.update(run.id, { status });
+        await this.deps.runs.appendEvent(run.id, {
+          type: 'status',
+          status,
+          message: status === 'merged' ? 'Pull request merged' : 'Pull request closed',
+        });
+        changed += 1;
+      } catch (error) {
+        this.deps.logger.warn({ err: error, runId: run.id }, 'pull request sync failed');
+      }
+    }
+    return changed;
   }
 
   async expireSandboxes(): Promise<number> {

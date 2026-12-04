@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { TOOL_LABELS, toolSummary, type ActivityItem } from '../../lib/activity';
-import { RUN_STATUS_META } from '../../lib/format';
+import { RUN_STATUS_LABEL } from '../../lib/format';
 import { EmptyState, Spinner, linkClass } from '../../ui';
 
 type EventTone = 'brand' | 'accent' | 'info' | 'success' | 'muted' | 'error';
@@ -126,7 +126,7 @@ function LogRow({ item }: { item: ActivityItem }) {
       return (
         <Ev glyph="◆" tone="accent">
           <span className="text-muted-foreground">
-            {RUN_STATUS_META[item.status].label}
+            {RUN_STATUS_LABEL[item.status]}
             {item.message ? ` – ${item.message}` : ''}
           </span>
         </Ev>
@@ -165,7 +165,7 @@ export function LogView({ agent, items }: { agent: AgentName; items: ActivityIte
   return (
     <div
       ref={container}
-      className="grid max-h-[65vh] min-h-64 content-start gap-2.5 overflow-y-auto rounded-xl border bg-card p-4 font-mono text-[13px] leading-relaxed shadow-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+      className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto rounded-lg border bg-card p-3 font-mono text-[13px] leading-relaxed focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
       tabIndex={0}
       aria-label={`${agent === 'coordinator' ? 'Coordinator' : 'Worker'} log`}
       onScroll={(event) => {

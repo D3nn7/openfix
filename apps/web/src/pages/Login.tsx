@@ -22,9 +22,9 @@ export function LoginPage() {
       </CenterMessage>
     );
   if (setup.data && !setup.data.hasAdmin) return <Navigate to="/setup" replace />;
-  if (me.data) return <Navigate to="/dashboard" replace />;
+  if (me.data) return <Navigate to="/overview" replace />;
 
-  const from = (location.state as { from?: string } | null)?.from ?? '/dashboard';
+  const from = (location.state as { from?: string } | null)?.from ?? '/overview';
 
   return (
     <CenterMessage>
@@ -69,7 +69,7 @@ export function LoginPage() {
             loading={login.isPending}
             disabled={!email || !password}
           >
-            Log in
+            Sign in
           </Button>
         </form>
       </Panel>

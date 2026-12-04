@@ -1,4 +1,5 @@
 import type { Source } from '@openfix/shared';
+import { useState } from 'react';
 import {
   Table,
   TableBody,
@@ -13,7 +14,7 @@ import { relativeTime } from '../../lib/format';
 import {
   Button,
   ConfirmButton,
-  EmptyState,
+  Dialog,
   Panel,
   QueryBoundary,
   StatusDot,
@@ -81,12 +82,25 @@ function SourceRow({ source }: { source: Source }) {
 
 export function SourcesTab() {
   const sources = useSources();
+  const [adding, setAdding] = useState(false);
+  const empty = !sources.isPending && (sources.data ?? []).length === 0;
   return (
     <>
-      <Panel title="Sources" flush>
+      <Panel
+        title="Sources"
+        description="Where OpenFix looks for problems."
+        flush={!empty}
+        actions={
+          empty ? null : (
+            <Button small variant="primary" onClick={() => setAdding(true)}>
+              Add Coolify
+            </Button>
+          )
+        }
+      >
         <QueryBoundary query={sources}>
-          {(sources.data ?? []).length === 0 ? (
-            <EmptyState>No source connected. Add Coolify below.</EmptyState>
+          {empty ? (
+            <SourceForm />
           ) : (
             <Table>
               <TableHeader>
@@ -106,9 +120,11 @@ export function SourcesTab() {
           )}
         </QueryBoundary>
       </Panel>
-      <Panel title="Add Coolify">
-        <SourceForm />
-      </Panel>
+      {adding ? (
+        <Dialog title="Add Coolify" onClose={() => setAdding(false)}>
+          <SourceForm onCreated={() => setAdding(false)} />
+        </Dialog>
+      ) : null}
     </>
   );
 }

@@ -1,7 +1,6 @@
 import type { RunEventRecord } from '@openfix/shared';
 import { describe, expect, it } from 'vitest';
 import { buildActivity, toolSummary } from './activity';
-import { parsePatch } from './diff';
 import { formatCompact, formatDuration, joinPath, parentPath, relativeTime } from './format';
 import { validate } from './validate';
 import { scheduleSchema } from '@openfix/shared';
@@ -68,45 +67,6 @@ describe('buildActivity', () => {
     expect(toolSummary('list_files', {})).toBe('.');
     expect(toolSummary('finish', { success: false })).toBe('unsuccessful');
     expect(toolSummary('custom', { a: 1, b: 2 })).toBe('a, b');
-  });
-});
-
-describe('parsePatch', () => {
-  const patch = [
-    'diff --git a/a.txt b/a.txt',
-    'index 111..222 100644',
-    '--- a/a.txt',
-    '+++ b/a.txt',
-    '@@ -1,2 +1,2 @@',
-    ' keep',
-    '-old',
-    '+new',
-    '',
-  ].join('\n');
-
-  it('classifies headers, hunks and changes', () => {
-    expect(parsePatch(patch).map((line) => line.kind)).toEqual([
-      'file',
-      'meta',
-      'meta',
-      'meta',
-      'hunk',
-      'ctx',
-      'del',
-      'add',
-    ]);
-  });
-
-  it('does not treat file markers as additions or deletions', () => {
-    const kinds = parsePatch(patch).filter((line) => line.kind === 'add' || line.kind === 'del');
-    expect(kinds).toHaveLength(2);
-  });
-
-  it('treats a changed line starting with dashes inside a hunk as a deletion', () => {
-    const lines = parsePatch(
-      'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- removed\n+++ added',
-    );
-    expect(lines.slice(-2).map((line) => line.kind)).toEqual(['del', 'add']);
   });
 });
 

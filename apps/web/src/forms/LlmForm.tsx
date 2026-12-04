@@ -7,6 +7,7 @@ import {
 } from '@openfix/shared';
 import { useState } from 'react';
 import { useSettingsActions } from '../api/hooks';
+import { useDirty } from '../lib/useDirty';
 import { validate } from '../lib/validate';
 import { Button, Field, Input, Notice, Select, useToast } from '../ui';
 
@@ -23,6 +24,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<LlmTestResult | null>(null);
+  const { dirty, commit } = useDirty(form);
 
   const input = (): unknown => ({
     provider: form.provider,
@@ -51,8 +53,9 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
         setErrors({});
         llm.mutate(checked.data, {
           onSuccess: () => {
-            toast.success('LLM settings saved');
+            toast.success('AI model saved');
             set({ apiKey: '' });
+            commit({ ...form, apiKey: '' });
             onSaved?.();
           },
         });
@@ -64,18 +67,19 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
       >
         <Select
           value={form.provider}
-          onChange={(event) => {
-            const provider = event.target.value as LlmProvider;
+          onValueChange={(value) => {
+            const provider = value as LlmProvider;
             set({
               provider,
               baseUrl: LLM_PROVIDER_DEFAULTS[provider].baseUrl,
               model: LLM_PROVIDER_DEFAULTS[provider].model,
             });
           }}
-        >
-          <option value="anthropic">Anthropic (Messages API)</option>
-          <option value="openai">OpenAI-compatible (Chat Completions)</option>
-        </Select>
+          options={[
+            { value: 'anthropic', label: 'Anthropic (Messages API)' },
+            { value: 'openai', label: 'OpenAI-compatible (Chat Completions)' },
+          ]}
+        />
       </Field>
       <Field label="Endpoint" error={errors['baseUrl']}>
         <Input value={form.baseUrl} onChange={(event) => set({ baseUrl: event.target.value })} />
@@ -139,7 +143,7 @@ export function LlmForm({ initial, onSaved }: { initial: LlmSettings; onSaved?: 
         >
           Test
         </Button>
-        <Button type="submit" variant="primary" loading={llm.isPending}>
+        <Button type="submit" variant="primary" loading={llm.isPending} disabled={!dirty}>
           Save
         </Button>
       </div>

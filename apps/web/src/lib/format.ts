@@ -1,5 +1,4 @@
 import type { RunStatus } from '@openfix/shared';
-import type { DotTone } from '../ui';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -37,16 +36,18 @@ export function formatCompact(value: number): string {
   return `${(value / 1_000_000).toFixed(1)}M`;
 }
 
-export const RUN_STATUS_META: Record<RunStatus, { label: string; tone: DotTone }> = {
-  queued: { label: 'queued', tone: 'idle' },
-  provisioning: { label: 'provisioning', tone: 'busy' },
-  running: { label: 'running', tone: 'busy' },
-  finalizing: { label: 'finalizing', tone: 'busy' },
-  awaiting_approval: { label: 'awaiting approval', tone: 'warn' },
-  waiting: { label: 'waiting for you', tone: 'warn' },
-  completed: { label: 'completed', tone: 'ok' },
-  failed: { label: 'failed', tone: 'error' },
-  cancelled: { label: 'cancelled', tone: 'idle' },
+export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
+  queued: 'Queued',
+  provisioning: 'Starting',
+  running: 'Working',
+  finalizing: 'Finishing',
+  awaiting_approval: 'Needs approval',
+  waiting: 'Needs your answer',
+  completed: 'PR open',
+  merged: 'Merged',
+  closed: 'PR closed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
 };
 
 export function formatBytes(bytes: number): string {

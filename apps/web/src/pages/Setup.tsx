@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 const STEPS = [
   { id: 'source', label: 'Source' },
   { id: 'notifications', label: 'Notifications' },
-  { id: 'llm', label: 'LLM' },
+  { id: 'llm', label: 'AI model' },
   { id: 'github', label: 'GitHub' },
 ] as const;
 type StepId = (typeof STEPS)[number]['id'];
@@ -196,11 +196,11 @@ export function SetupPage() {
       </CenterMessage>
     );
   if (setup.data.hasAdmin && !me.data) return <Navigate to="/login" replace />;
-  if (setup.data.completed && me.data) return <Navigate to="/dashboard" replace />;
+  if (setup.data.completed && me.data) return <Navigate to="/overview" replace />;
 
   const status = setup.data.steps;
   const finish = (): void =>
-    completeSetup.mutate(undefined, { onSuccess: () => navigate('/dashboard', { replace: true }) });
+    completeSetup.mutate(undefined, { onSuccess: () => navigate('/overview', { replace: true }) });
   const advance = (from: StepId): void => {
     const index = STEPS.findIndex((entry) => entry.id === from);
     setStep(STEPS[index + 1]?.id ?? 'done');
@@ -283,7 +283,7 @@ export function SetupPage() {
             </p>
             <div>
               <Button variant="primary" loading={completeSetup.isPending} onClick={finish}>
-                Open dashboard
+                Open overview
               </Button>
             </div>
           </div>

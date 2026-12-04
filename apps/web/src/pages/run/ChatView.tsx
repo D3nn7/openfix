@@ -31,8 +31,10 @@ import {
   type Delegation,
   type WorkerStep,
 } from '../../lib/chat';
-import { RUN_STATUS_META } from '../../lib/format';
+import { RUN_STATUS_LABEL } from '../../lib/format';
+import { chatLockReason } from '../../lib/run';
 import { Markdown, Spinner, useToast } from '../../ui';
+import { ResultCard, hasOutcome } from './ResultCard';
 import type { RunEventRecord } from '@openfix/shared';
 
 const AVATAR = 'size-7 min-w-7 self-start rounded-md text-xs font-semibold';
@@ -207,21 +209,11 @@ function ChatRow({
         </Marker>
       );
     }
-    case 'summary':
-      return (
-        <div className={INDENT}>
-          <div className="grid gap-1.5 rounded-md border border-success/40 bg-success/5 px-3 py-2.5 text-sm">
-            <span className="text-xs font-medium text-success">Summary</span>
-            <Markdown text={item.text} />
-          </div>
-        </div>
-      );
     case 'status': {
-      const meta = RUN_STATUS_META[item.status];
       return (
         <Marker variant="separator" className="text-xs">
           <MarkerContent className={item.status === 'failed' ? 'text-destructive' : undefined}>
-            {meta.label}
+            {RUN_STATUS_LABEL[item.status]}
             {item.message ? ` – ${item.message}` : ''}
           </MarkerContent>
         </Marker>
@@ -250,7 +242,7 @@ function ChatRow({
   }
 }
 
-const CREW_KINDS = new Set<ChatItem['kind']>(['coordinator', 'delegation', 'review', 'summary']);
+const CREW_KINDS = new Set<ChatItem['kind']>(['coordinator', 'delegation', 'review']);
 
 function workingText(run: Run, who: 'coordinator' | 'worker'): string {
   if (run.status === 'queued') return 'Waiting for a free slot…';
@@ -259,10 +251,10 @@ function workingText(run: Run, who: 'coordinator' | 'worker'): string {
   return who === 'worker' ? 'The worker is on it…' : 'The coordinator is thinking…';
 }
 
-function composerPlaceholder(run: Run, canChat: boolean): string {
-  if (!canChat) return 'The sandbox is gone. Start a new run from the findings to continue.';
+function composerPlaceholder(run: Run): string {
   if (run.status === 'waiting') return 'Answer the coordinator…';
   if (isRunActive(run.status)) return 'Message the coordinator…';
+  if (run.status === 'awaiting_approval') return 'Ask for changes before you approve…';
   return 'Ask a question or request changes…';
 }
 
@@ -271,7 +263,15 @@ interface PendingMessage {
   afterId: number;
 }
 
-export function ChatView({ run, records }: { run: Run; records: RunEventRecord[] }) {
+export function ChatView({
+  run,
+  records,
+  onReview,
+}: {
+  run: Run;
+  records: RunEventRecord[];
+  onReview: () => void;
+}) {
   const items = useMemo(() => buildChat(records), [records]);
   const { message } = useRunActions();
   const toast = useToast();
@@ -280,7 +280,8 @@ export function ChatView({ run, records }: { run: Run; records: RunEventRecord[]
   const textarea = useRef<HTMLTextAreaElement>(null);
 
   const active = isRunActive(run.status);
-  const canChat = run.status !== 'cancelled' && (active || run.sandbox.state === 'active');
+  const lockReason = chatLockReason(run);
+  const canChat = lockReason === null;
   const lastId = records.at(-1)?.id ?? 0;
   const delivered =
     pending !== null &&
@@ -315,61 +316,70 @@ export function ChatView({ run, records }: { run: Run; records: RunEventRecord[]
   };
 
   return (
-    <div className="flex h-[calc(100dvh-24rem)] min-h-[24rem] flex-col overflow-hidden rounded-xl border bg-card shadow-xs sm:h-[calc(100dvh-19rem)] sm:min-h-[26rem]">
-      <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-        <MessageScroller>
-          <MessageScrollerViewport aria-label="Conversation" className="px-4 py-5 sm:px-6">
-            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5">
-              {items.length === 0 ? (
-                <MessageScrollerItem>
-                  <Marker className="justify-center py-8">
-                    <Spinner /> <MarkerContent>Waiting for the first events…</MarkerContent>
-                  </Marker>
-                </MessageScrollerItem>
-              ) : null}
-              {items.map((item, index) => {
-                const previous = items[index - 1];
-                const startsTurn = !previous || !CREW_KINDS.has(previous.kind);
-                return (
-                  <MessageScrollerItem key={item.id} messageId={String(item.id)}>
-                    <ChatRow item={item} startsTurn={startsTurn} live={active} />
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1">
+        <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+          <MessageScroller>
+            <MessageScrollerViewport aria-label="Conversation" className="px-4 py-5 sm:px-6">
+              <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5">
+                {items.length === 0 ? (
+                  <MessageScrollerItem>
+                    <Marker className="justify-center py-8">
+                      <Spinner /> <MarkerContent>Waiting for the first events…</MarkerContent>
+                    </Marker>
                   </MessageScrollerItem>
-                );
-              })}
-              {pending && !delivered ? (
-                <MessageScrollerItem key="pending">
-                  <Message align="end">
-                    <MessageContent>
-                      <Bubble variant="secondary" align="end" className="opacity-70">
-                        <BubbleContent className="whitespace-pre-wrap">
-                          {pending.text}
-                        </BubbleContent>
-                      </Bubble>
-                    </MessageContent>
-                  </Message>
-                </MessageScrollerItem>
-              ) : null}
-              {active ? (
-                <MessageScrollerItem key="typing">
-                  <Marker className={INDENT}>
-                    <Spinner />
-                    <MarkerContent>{workingText(run, who)}</MarkerContent>
-                  </Marker>
-                </MessageScrollerItem>
-              ) : null}
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <MessageScrollerButton />
-        </MessageScroller>
-      </MessageScrollerProvider>
+                ) : null}
+                {items.map((item, index) => {
+                  const previous = items[index - 1];
+                  const startsTurn = !previous || !CREW_KINDS.has(previous.kind);
+                  return (
+                    <MessageScrollerItem key={item.id} messageId={String(item.id)}>
+                      <ChatRow item={item} startsTurn={startsTurn} live={active} />
+                    </MessageScrollerItem>
+                  );
+                })}
+                {pending && !delivered ? (
+                  <MessageScrollerItem key="pending">
+                    <Message align="end">
+                      <MessageContent>
+                        <Bubble variant="secondary" align="end" className="opacity-70">
+                          <BubbleContent className="whitespace-pre-wrap">
+                            {pending.text}
+                          </BubbleContent>
+                        </Bubble>
+                      </MessageContent>
+                    </Message>
+                  </MessageScrollerItem>
+                ) : null}
+                {hasOutcome(run) ? (
+                  <MessageScrollerItem key="result">
+                    <div className={INDENT}>
+                      <ResultCard run={run} onReview={onReview} />
+                    </div>
+                  </MessageScrollerItem>
+                ) : null}
+                {active ? (
+                  <MessageScrollerItem key="typing">
+                    <Marker className={INDENT}>
+                      <Spinner />
+                      <MarkerContent>{workingText(run, who)}</MarkerContent>
+                    </Marker>
+                  </MessageScrollerItem>
+                ) : null}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton />
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </div>
       <form
-        className="border-t bg-background/40 p-3 sm:px-6"
+        className="bg-background p-3 pt-0 sm:px-6 sm:pb-5"
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
           submit();
         }}
       >
-        <InputGroup className="mx-auto max-w-3xl bg-background">
+        <InputGroup className="mx-auto max-w-3xl bg-card shadow-xs">
           <InputGroupTextarea
             ref={textarea}
             aria-label="Message the coordinator"
@@ -378,7 +388,7 @@ export function ChatView({ run, records }: { run: Run; records: RunEventRecord[]
             maxLength={8000}
             disabled={!canChat}
             value={text}
-            placeholder={composerPlaceholder(run, canChat)}
+            placeholder={lockReason ?? composerPlaceholder(run)}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={onKeyDown}
           />

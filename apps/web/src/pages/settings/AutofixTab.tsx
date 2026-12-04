@@ -8,6 +8,7 @@ import {
 } from '@openfix/shared';
 import { useState } from 'react';
 import { useAutofix, useFixSettings, useSettingsActions } from '../../api/hooks';
+import { useDirty } from '../../lib/useDirty';
 import { validate } from '../../lib/validate';
 import {
   Panel,
@@ -29,6 +30,7 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
   const [concurrent, setConcurrent] = useState(String(initial.maxConcurrentRuns));
   const [perDay, setPerDay] = useState(String(initial.maxRunsPerDay));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { dirty, commit } = useDirty({ enabled, minSeverity, concurrent, perDay });
 
   return (
     <form
@@ -43,7 +45,12 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
         });
         if (checked.errors) return setErrors(checked.errors);
         setErrors({});
-        autofix.mutate(checked.data, { onSuccess: () => toast.success('Auto-fix settings saved') });
+        autofix.mutate(checked.data, {
+          onSuccess: () => {
+            commit();
+            toast.success('Auto-fix settings saved');
+          },
+        });
       }}
     >
       <Toggle
@@ -65,12 +72,9 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
         <Field label="Minimum severity" error={errors['minSeverity']}>
           <Select
             value={minSeverity}
-            onChange={(event) => setMinSeverity(event.target.value as Severity)}
-          >
-            {[...SEVERITIES].reverse().map((entry) => (
-              <option key={entry}>{entry}</option>
-            ))}
-          </Select>
+            onValueChange={(value) => setMinSeverity(value as Severity)}
+            options={[...SEVERITIES].reverse().map((entry) => ({ value: entry, label: entry }))}
+          />
         </Field>
         <Field label="Parallel runs" error={errors['maxConcurrentRuns']}>
           <Input
@@ -92,7 +96,7 @@ function AutofixForm({ initial }: { initial: AutofixSettings }) {
         </Field>
       </div>
       <div>
-        <Button type="submit" variant="primary" loading={autofix.isPending}>
+        <Button type="submit" variant="primary" loading={autofix.isPending} disabled={!dirty}>
           Save
         </Button>
       </div>
@@ -113,6 +117,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
     sandboxCpus: String(initial.sandboxCpus),
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { dirty, commit } = useDirty({ createPr, text });
   const set = (key: keyof typeof text) => (event: { target: { value: string } }) =>
     setText((current) => ({ ...current, [key]: event.target.value }));
 
@@ -132,7 +137,12 @@ function FixForm({ initial }: { initial: FixSettings }) {
         });
         if (checked.errors) return setErrors(checked.errors);
         setErrors({});
-        fix.mutate(checked.data, { onSuccess: () => toast.success('Fix settings saved') });
+        fix.mutate(checked.data, {
+          onSuccess: () => {
+            commit();
+            toast.success('Fix settings saved');
+          },
+        });
       }}
     >
       <Toggle
@@ -174,7 +184,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
         </Field>
       </div>
       <div>
-        <Button type="submit" variant="primary" loading={fix.isPending}>
+        <Button type="submit" variant="primary" loading={fix.isPending} disabled={!dirty}>
           Save
         </Button>
       </div>
@@ -187,12 +197,15 @@ export function AutofixTab() {
   const fix = useFixSettings();
   return (
     <>
-      <Panel title="Auto-fix">
+      <Panel
+        title="Automatic fixes"
+        description="Let OpenFix start fix runs on its own. Off by default."
+      >
         <QueryBoundary query={autofix}>
           {autofix.data ? <AutofixForm initial={autofix.data} /> : null}
         </QueryBoundary>
       </Panel>
-      <Panel title="Fix runs">
+      <Panel title="Fix runs" description="How runs are set up and how long sandboxes stay.">
         <QueryBoundary query={fix}>
           {fix.data ? <FixForm initial={fix.data} /> : null}
         </QueryBoundary>

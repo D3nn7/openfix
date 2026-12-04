@@ -7,7 +7,7 @@ export function ExcludeDialog({ resource, onClose }: { resource: Resource; onClo
   const update = useResourceActions();
   const [reason, setReason] = useState(resource.excludeReason ?? '');
   return (
-    <Dialog title={`Exclude ${resource.name}`} onClose={onClose}>
+    <Dialog title={`Turn off fixes for ${resource.name}`} onClose={onClose}>
       <form
         className="grid grid-cols-1 gap-4"
         onSubmit={(event) => {
@@ -19,7 +19,8 @@ export function ExcludeDialog({ resource, onClose }: { resource: Resource; onClo
         }}
       >
         <p className="text-sm text-muted-foreground">
-          Excluded applications are still checked and listed, but never notified about or fixed.
+          OpenFix keeps checking this application but never notifies about it or fixes it. You can
+          turn fixes back on at any time.
         </p>
         <Field label="Reason (optional)">
           <Input
@@ -32,7 +33,7 @@ export function ExcludeDialog({ resource, onClose }: { resource: Resource; onClo
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" loading={update.isPending}>
-            Exclude
+            Turn off fixes
           </Button>
         </div>
       </form>

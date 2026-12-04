@@ -12,6 +12,7 @@ import type {
   GithubAppCredentials,
   InstallationInfo,
   InstallationToken,
+  PullRequestState,
 } from './github.client';
 
 const APP_KEY = 'github.app';
@@ -53,6 +54,7 @@ export interface GithubPort {
     input: PullRequestInput,
   ): Promise<{ url: string; number: number; created: boolean }>;
   comment(repoFullName: string, prNumber: number, body: string): Promise<void>;
+  pullRequestState(repoFullName: string, prNumber: number): Promise<PullRequestState>;
   cloneUrl(repoFullName: string): string;
 }
 
@@ -190,6 +192,11 @@ export class GithubService implements RepoAccess, GithubPort {
   async comment(repoFullName: string, prNumber: number, body: string): Promise<void> {
     const { token } = await this.tokenForRepo(repoFullName);
     await this.api.commentOnIssue(token, repoFullName, prNumber, body);
+  }
+
+  async pullRequestState(repoFullName: string, prNumber: number): Promise<PullRequestState> {
+    const { token } = await this.tokenForRepo(repoFullName);
+    return this.api.pullRequestState(token, repoFullName, prNumber);
   }
 
   cloneUrl(repoFullName: string): string {

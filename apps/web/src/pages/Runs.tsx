@@ -1,3 +1,5 @@
+import { ExternalLink } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Table,
@@ -8,48 +10,78 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useRuns } from '../api/hooks';
-import { RUN_STATUS_META, formatCompact, formatDuration, relativeTime } from '../lib/format';
-import { EmptyState, PageHead, Panel, QueryBoundary, StatusDot } from '../ui';
+import { relativeTime } from '../lib/format';
+import { matchesFilter, runResult, type RunFilter } from '../lib/run';
+import { EmptyState, PageHead, QueryBoundary, RunStatusBadge, Segmented, linkClass } from '../ui';
+
+const FILTER_LABEL: Record<RunFilter, string> = {
+  all: 'All',
+  'needs-you': 'Needs you',
+  active: 'Active',
+  finished: 'Finished',
+};
+
+const EMPTY_TEXT: Record<RunFilter, string> = {
+  all: 'No runs yet. Start one from the findings.',
+  'needs-you': 'Nothing waits for you.',
+  active: 'No run is working right now.',
+  finished: 'No finished runs yet.',
+};
 
 export function RunsPage() {
   const runs = useRuns();
   const navigate = useNavigate();
-  const rows = runs.data ?? [];
+  const [filter, setFilter] = useState<RunFilter>('all');
+  const all = runs.data ?? [];
+  const rows = all.filter((run) => matchesFilter(run, filter));
+  const count = (id: RunFilter): number => all.filter((run) => matchesFilter(run, id)).length;
 
   return (
     <>
-      <PageHead
-        title="Fix runs"
-        sub="Every run works in its own sandbox. Open one to watch it, chat with the agent or review the diff."
+      <PageHead title="Runs" />
+      <Segmented
+        label="Filter runs"
+        value={filter}
+        onChange={setFilter}
+        items={(Object.keys(FILTER_LABEL) as RunFilter[]).map((id) => ({
+          id,
+          label: (
+            <>
+              {FILTER_LABEL[id]}
+              {id !== 'all' && count(id) > 0 ? (
+                <span className="text-muted-foreground tabular-nums">{count(id)}</span>
+              ) : null}
+            </>
+          ),
+        }))}
       />
-      <Panel title={`${rows.length} run${rows.length === 1 ? '' : 's'}`} flush>
-        <QueryBoundary query={runs}>
-          {rows.length === 0 ? (
-            <EmptyState>
-              No fix runs yet. Start one from{' '}
-              <Link to="/findings" className="text-link underline-offset-4 hover:underline">
-                Findings
-              </Link>
-              .
-            </EmptyState>
-          ) : (
+      <QueryBoundary query={runs}>
+        {rows.length === 0 ? (
+          <EmptyState
+            action={
+              filter === 'all' ? (
+                <Link to="/findings" className={linkClass}>
+                  Go to findings
+                </Link>
+              ) : undefined
+            }
+          >
+            {EMPTY_TEXT[filter]}
+          </EmptyState>
+        ) : (
+          <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-5">Status</TableHead>
-                  <TableHead>Application</TableHead>
-                  <TableHead>Findings</TableHead>
-                  <TableHead>Trigger</TableHead>
-                  <TableHead>Tokens</TableHead>
-                  <TableHead>Duration</TableHead>
-                  <TableHead>Started</TableHead>
-                  <TableHead className="pr-5">PR</TableHead>
+                  <TableHead className="pl-5">Application</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="hidden md:table-cell">Result</TableHead>
+                  <TableHead className="pr-5 text-right">Started</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((run) => {
-                  const meta = RUN_STATUS_META[run.status];
-                  const end = run.finishedAt ? new Date(run.finishedAt).getTime() : Date.now();
+                  const result = runResult(run);
                   return (
                     <TableRow
                       key={run.id}
@@ -57,53 +89,57 @@ export function RunsPage() {
                       onClick={() => navigate(`/runs/${run.id}`)}
                     >
                       <TableCell className="pl-5">
-                        <span className="inline-flex items-center gap-2">
-                          <StatusDot tone={meta.tone} />
-                          <Link to={`/runs/${run.id}`} className="font-medium hover:underline">
-                            {meta.label}
-                          </Link>
-                        </span>
+                        <Link
+                          to={`/runs/${run.id}`}
+                          className="font-medium hover:underline"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {run.resourceName}
+                        </Link>
+                        <div className="text-xs text-muted-foreground">
+                          {run.findingIds.length} finding{run.findingIds.length === 1 ? '' : 's'} ·{' '}
+                          {run.repoFullName}
+                        </div>
                       </TableCell>
-                      <TableCell className="whitespace-normal">
-                        {run.resourceName}
-                        <div className="text-xs text-muted-foreground">{run.repoFullName}</div>
+                      <TableCell>
+                        <RunStatusBadge status={run.status} />
                       </TableCell>
-                      <TableCell className="tabular-nums">{run.findingIds.length}</TableCell>
-                      <TableCell className="text-muted-foreground">{run.trigger}</TableCell>
-                      <TableCell className="text-muted-foreground tabular-nums">
-                        {formatCompact(run.usage.inputTokens + run.usage.outputTokens)}
+                      <TableCell className="hidden max-w-sm md:table-cell">
+                        <div className="flex min-w-0 items-center gap-3">
+                          {run.prUrl ? (
+                            <a
+                              href={run.prUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={`${linkClass} inline-flex shrink-0 items-center gap-1`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              #{run.prNumber} <ExternalLink className="size-3" />
+                            </a>
+                          ) : null}
+                          {result ? (
+                            <span
+                              className={`truncate text-sm ${run.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}
+                              title={result}
+                            >
+                              {result}
+                            </span>
+                          ) : !run.prUrl ? (
+                            <span className="text-muted-foreground">–</span>
+                          ) : null}
+                        </div>
                       </TableCell>
-                      <TableCell className="text-muted-foreground tabular-nums">
-                        {run.startedAt
-                          ? formatDuration(end - new Date(run.startedAt).getTime())
-                          : '–'}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="pr-5 text-right text-muted-foreground">
                         {relativeTime(run.createdAt)}
-                      </TableCell>
-                      <TableCell className="pr-5">
-                        {run.prUrl ? (
-                          <a
-                            href={run.prUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-link underline-offset-4 hover:underline"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            #{run.prNumber}
-                          </a>
-                        ) : (
-                          <span className="text-muted-foreground">–</span>
-                        )}
                       </TableCell>
                     </TableRow>
                   );
                 })}
               </TableBody>
             </Table>
-          )}
-        </QueryBoundary>
-      </Panel>
+          </div>
+        )}
+      </QueryBoundary>
     </>
   );
 }

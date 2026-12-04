@@ -1,206 +1,271 @@
-import { SEVERITIES, type Severity } from '@openfix/shared';
-import { Activity, Bug, Clock, Package } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
-import { useDashboard, useHealth, useSourceActions, useSources } from '../api/hooks';
-import { RUN_STATUS_META, relativeTime } from '../lib/format';
+import { SEVERITIES, type Finding, type Severity } from '@openfix/shared';
+import { ArrowRight, CircleAlert, RefreshCw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
-  AsciiBar,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from '@/components/ui/item';
+import {
+  useDashboard,
+  useFindings,
+  useHealth,
+  useResources,
+  useRuns,
+  useSourceActions,
+  useSources,
+} from '../api/hooks';
+import { FixDialog } from '../forms/FixDialog';
+import { problems, settingsPathFor } from '../lib/health';
+import { relativeTime } from '../lib/format';
+import { needsYou, runResult } from '../lib/run';
+import {
   Button,
   EmptyState,
-  Notice,
   PageHead,
   Panel,
   QueryBoundary,
+  RunStatusBadge,
   SeverityBadge,
-  Stat,
-  StatGrid,
-  StatusDot,
+  linkClass,
   severityText,
   useToast,
-  type DotTone,
 } from '../ui';
+import { cn } from '@/lib/utils';
+import { useFindingSelection } from './findings/useFindingSelection';
 
-const HEALTH_TONE: Record<string, DotTone> = {
-  ok: 'ok',
-  warn: 'warn',
-  error: 'error',
-  unconfigured: 'unconfigured',
-};
+function HealthAlert() {
+  const health = useHealth();
+  const broken = problems(health.data ?? []);
+  if (broken.length === 0) return null;
+  return (
+    <Alert variant="destructive" className="items-start">
+      <CircleAlert />
+      <AlertTitle>
+        {broken.length === 1
+          ? 'One thing needs attention'
+          : `${broken.length} things need attention`}
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="grid gap-1 text-foreground">
+          {broken.map((component) => {
+            const path = settingsPathFor(component.id);
+            return (
+              <li key={component.id} className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-medium">{component.label}</span>
+                <span className="text-muted-foreground">{component.detail}</span>
+                {path ? (
+                  <Link to={path} className={linkClass}>
+                    Open settings
+                  </Link>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      </AlertDescription>
+    </Alert>
+  );
+}
 
-const LINK =
-  'text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline';
+function NeedsYou() {
+  const runs = useRuns();
+  const dayAgo = Date.now() - 24 * 3_600_000;
+  const rows = (runs.data ?? []).filter(
+    (run) =>
+      needsYou(run) || (run.status === 'failed' && new Date(run.createdAt).getTime() > dayAgo),
+  );
+  if (rows.length === 0) return null;
+  return (
+    <Panel title="Needs you" flush>
+      <ItemGroup>
+        {rows.map((run) => (
+          <Item
+            key={run.id}
+            asChild
+            size="sm"
+            className="rounded-none border-0 border-b last:border-b-0"
+          >
+            <Link to={`/runs/${run.id}`}>
+              <ItemContent>
+                <ItemTitle>{run.resourceName}</ItemTitle>
+                <ItemDescription className="truncate">
+                  {runResult(run) ?? run.repoFullName}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <RunStatusBadge status={run.status} />
+                <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />
+              </ItemActions>
+            </Link>
+          </Item>
+        ))}
+      </ItemGroup>
+    </Panel>
+  );
+}
+
+function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
+  const dashboard = useDashboard();
+  const findings = useFindings({ status: 'open', limit: 500 });
+  const resources = useResources();
+  const resourceById = useMemo(
+    () => new Map((resources.data ?? []).map((resource) => [resource.id, resource])),
+    [resources.data],
+  );
+  const rows = useMemo(() => findings.data ?? [], [findings.data]);
+  const selection = useFindingSelection(rows, resourceById);
+  const fixable = rows.filter(selection.isFixable);
+  const counts: Partial<Record<Severity, number>> = dashboard.data?.openBySeverity ?? {};
+  const total = Object.values(counts).reduce((sum, value) => sum + (value ?? 0), 0);
+  const max = Math.max(1, ...Object.values(counts).map((value) => value ?? 0));
+
+  return (
+    <Panel
+      title="Open findings"
+      description={total > 0 ? `${total} in total` : undefined}
+      flush
+      actions={
+        fixable.length > 0 ? (
+          <Button small variant="primary" onClick={() => onFix(fixable)}>
+            {`Fix all ${fixable.length}`}
+          </Button>
+        ) : null
+      }
+    >
+      {total === 0 ? (
+        <EmptyState>No open findings. Everything looks good.</EmptyState>
+      ) : (
+        <ul>
+          {[...SEVERITIES].reverse().map((severity) => {
+            const value = counts[severity] ?? 0;
+            if (value === 0) return null;
+            return (
+              <li key={severity} className="border-b last:border-b-0">
+                <Link
+                  to={`/findings?severity=${severity}`}
+                  className="flex items-center gap-4 px-5 py-3 hover:bg-accent/50"
+                >
+                  <SeverityBadge severity={severity} />
+                  <span aria-hidden="true" className="h-1.5 flex-1 rounded-sm bg-muted">
+                    <span
+                      className={cn('block h-full rounded-sm bg-current', severityText[severity])}
+                      style={{ width: `${Math.max(6, (value / max) * 100)}%` }}
+                    />
+                  </span>
+                  <span className="w-8 text-right text-lg font-semibold tabular-nums">{value}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function RecentRuns() {
+  const dashboard = useDashboard();
+  const rows = (dashboard.data?.recentRuns ?? []).slice(0, 5);
+  return (
+    <Panel
+      title="Recent runs"
+      flush
+      actions={
+        <Link
+          to="/runs"
+          className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+        >
+          View all
+        </Link>
+      }
+    >
+      {rows.length === 0 ? (
+        <EmptyState>No runs yet. Pick a finding and start a fix.</EmptyState>
+      ) : (
+        <ItemGroup>
+          {rows.map((run) => (
+            <Item
+              key={run.id}
+              asChild
+              size="sm"
+              className="rounded-none border-0 border-b last:border-b-0"
+            >
+              <Link to={`/runs/${run.id}`}>
+                <ItemContent>
+                  <ItemTitle>{run.resourceName}</ItemTitle>
+                  <ItemDescription>{relativeTime(run.createdAt)}</ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <RunStatusBadge status={run.status} />
+                </ItemActions>
+              </Link>
+            </Item>
+          ))}
+        </ItemGroup>
+      )}
+    </Panel>
+  );
+}
 
 export function DashboardPage() {
   const dashboard = useDashboard();
-  const health = useHealth();
   const sources = useSources();
   const { check } = useSourceActions();
-  const navigate = useNavigate();
   const toast = useToast();
+  const [fixing, setFixing] = useState<Finding[] | null>(null);
 
   const checkAll = async (): Promise<void> => {
     const enabled = (sources.data ?? []).filter((source) => source.enabled);
     await Promise.all(enabled.map((source) => check.mutateAsync(source.id)));
-    toast.success(enabled.length === 1 ? 'Check queued' : `${enabled.length} checks queued`);
+    toast.success(enabled.length === 1 ? 'Check started' : `${enabled.length} checks started`);
   };
 
-  const severities = [...SEVERITIES].reverse();
-  const counts = dashboard.data?.openBySeverity ?? ({} as Record<Severity, number>);
-  const max = Math.max(1, ...severities.map((severity) => counts[severity] ?? 0));
+  const noSource = !sources.isPending && (sources.data ?? []).length === 0;
 
   return (
     <>
       <PageHead
-        title="Dashboard"
+        title="Overview"
         sub={`Last check ${relativeTime(dashboard.data?.lastCheckAt)}`}
         actions={
           <Button
-            variant="primary"
             loading={check.isPending}
             disabled={(sources.data ?? []).length === 0}
             onClick={() => void checkAll()}
           >
-            Check now
+            <RefreshCw /> Check now
           </Button>
         }
       />
       <QueryBoundary query={dashboard}>
-        {dashboard.data ? (
+        {noSource ? (
+          <EmptyState
+            action={
+              <Link to="/settings/sources" className={linkClass}>
+                Connect Coolify
+              </Link>
+            }
+          >
+            No source is connected yet. Connect Coolify so OpenFix can start checking.
+          </EmptyState>
+        ) : (
           <>
-            {(sources.data ?? []).length === 0 && !sources.isPending ? (
-              <Notice tone="info">
-                No source connected yet.{' '}
-                <Link to="/settings/sources" className="underline underline-offset-4">
-                  Add Coolify
-                </Link>{' '}
-                to start checking.
-              </Notice>
-            ) : null}
-            <StatGrid>
-              <Stat
-                icon={Bug}
-                value={severities.reduce((sum, severity) => sum + (counts[severity] ?? 0), 0)}
-                label="open findings"
-              />
-              <Stat
-                icon={Package}
-                value={dashboard.data.resources.total}
-                label={`applications (${dashboard.data.resources.excluded} excluded)`}
-              />
-              <Stat icon={Activity} value={dashboard.data.runs.active} label="fix runs active" />
-              <Stat icon={Clock} value={dashboard.data.runs.last24h} label="runs in 24h" />
-            </StatGrid>
+            <HealthAlert />
+            <NeedsYou />
             <div className="grid gap-6 lg:grid-cols-2">
-              <Panel title="Open findings">
-                <ul className="grid gap-2.5">
-                  {severities.map((severity) => {
-                    const value = counts[severity] ?? 0;
-                    return (
-                      <li key={severity} className="flex items-center gap-3">
-                        <SeverityBadge severity={severity} />
-                        <AsciiBar value={value} max={max} tone={severityText[severity]} />
-                        <span className="text-sm tabular-nums">{value}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </Panel>
-              <Panel title="System">
-                <QueryBoundary query={health}>
-                  <ul className="grid gap-2.5">
-                    {(health.data ?? []).map((component) => (
-                      <li key={component.id} className="flex items-center gap-3 text-sm">
-                        <StatusDot
-                          tone={HEALTH_TONE[component.status] ?? 'idle'}
-                          label={component.status}
-                        />
-                        <span className="w-36 shrink-0">{component.label}</span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                          {component.detail}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </QueryBoundary>
-              </Panel>
+              <OpenFindings onFix={setFixing} />
+              <RecentRuns />
             </div>
-            <Panel
-              title="Recent findings"
-              flush
-              actions={
-                <Link to="/findings" className={LINK}>
-                  View all
-                </Link>
-              }
-            >
-              {dashboard.data.recentFindings.length === 0 ? (
-                <EmptyState>No open findings. Everything looks good.</EmptyState>
-              ) : (
-                <Table>
-                  <TableBody>
-                    {dashboard.data.recentFindings.map((finding) => (
-                      <TableRow
-                        key={finding.id}
-                        className="cursor-pointer"
-                        onClick={() => navigate('/findings')}
-                      >
-                        <TableCell className="pl-5">
-                          <SeverityBadge severity={finding.severity} />
-                        </TableCell>
-                        <TableCell className="whitespace-normal">{finding.title}</TableCell>
-                        <TableCell className="text-muted-foreground">
-                          {finding.resourceName}
-                        </TableCell>
-                        <TableCell className="pr-5 text-right text-muted-foreground">
-                          {relativeTime(finding.lastSeenAt)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </Panel>
-            <Panel
-              title="Recent fix runs"
-              flush
-              actions={
-                <Link to="/runs" className={LINK}>
-                  View all
-                </Link>
-              }
-            >
-              {dashboard.data.recentRuns.length === 0 ? (
-                <EmptyState>No fix runs yet. Pick a finding and start one.</EmptyState>
-              ) : (
-                <Table>
-                  <TableBody>
-                    {dashboard.data.recentRuns.map((run) => (
-                      <TableRow
-                        key={run.id}
-                        className="cursor-pointer"
-                        onClick={() => navigate(`/runs/${run.id}`)}
-                      >
-                        <TableCell className="pl-5">
-                          <span className="inline-flex items-center gap-2">
-                            <StatusDot tone={RUN_STATUS_META[run.status].tone} />
-                            {RUN_STATUS_META[run.status].label}
-                          </span>
-                        </TableCell>
-                        <TableCell>{run.resourceName}</TableCell>
-                        <TableCell className="text-muted-foreground">{run.repoFullName}</TableCell>
-                        <TableCell className="pr-5 text-right text-muted-foreground">
-                          {relativeTime(run.createdAt)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </Panel>
           </>
-        ) : null}
+        )}
       </QueryBoundary>
+      {fixing ? <FixDialog findings={fixing} onClose={() => setFixing(null)} /> : null}
     </>
   );
 }

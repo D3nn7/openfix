@@ -1,11 +1,9 @@
-import { ChevronDown } from 'lucide-react';
 import {
   createContext,
   useContext,
   useId,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
 import {
@@ -52,7 +50,11 @@ export function Field({ label, hint, error, children }: FieldProps) {
   );
 }
 
-function useFieldProps(): { id?: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean } {
+export function useFieldProps(): {
+  id?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean;
+} {
   const field = useContext(FieldContext);
   if (!field) return {};
   return {
@@ -64,29 +66,6 @@ function useFieldProps(): { id?: string; 'aria-describedby'?: string; 'aria-inva
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <ShadInput spellCheck={false} autoComplete="off" {...useFieldProps()} {...props} />;
-}
-
-export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <div className="relative">
-      <select
-        {...useFieldProps()}
-        {...props}
-        className={cn(
-          'h-9 w-full appearance-none rounded-md border border-input bg-transparent pr-9 pl-3 text-sm shadow-xs outline-none transition-[color,box-shadow] dark:bg-input/30',
-          'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-          'disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive',
-          className,
-        )}
-      >
-        {children}
-      </select>
-      <ChevronDown
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground"
-      />
-    </div>
-  );
 }
 
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {

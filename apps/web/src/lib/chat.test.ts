@@ -47,7 +47,6 @@ describe('buildChat', () => {
       'delegation',
       'review',
       'coordinator',
-      'summary',
       'operator',
     ]);
     const delegation = items[2];
@@ -102,13 +101,13 @@ describe('buildChat', () => {
         { type: 'error', message: 'boom' },
       ]),
     );
-    expect(items.map((item) => item.kind)).toEqual(['task', 'status', 'error']);
+    expect(items.map((item) => item.kind)).toEqual(['task', 'error']);
   });
 
-  it('shows no summary for an unsuccessful finish', () => {
+  it('leaves the final summary to the result card', () => {
     const items = buildChat(
       records([
-        { type: 'tool_call', id: 'f', name: 'finish', input: { success: false, summary: 'No.' } },
+        { type: 'tool_call', id: 'f', name: 'finish', input: { success: true, summary: 'Done.' } },
       ]),
     );
     expect(items).toEqual([]);

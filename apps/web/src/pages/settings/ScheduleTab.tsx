@@ -1,6 +1,7 @@
 import { scheduleSchema, type ScheduleSettings } from '@openfix/shared';
 import { useState } from 'react';
 import { useSchedule, useSettingsActions } from '../../api/hooks';
+import { useDirty } from '../../lib/useDirty';
 import { validate } from '../../lib/validate';
 import { Panel, Button, Field, Input, QueryBoundary, useToast } from '../../ui';
 
@@ -18,6 +19,7 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
   const [health, setHealth] = useState(String(initial.healthIntervalMinutes));
   const [security, setSecurity] = useState(String(initial.securityIntervalMinutes));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { dirty, commit } = useDirty({ health, security });
 
   return (
     <form
@@ -30,7 +32,12 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
         });
         if (checked.errors) return setErrors(checked.errors);
         setErrors({});
-        schedule.mutate(checked.data, { onSuccess: () => toast.success('Schedule saved') });
+        schedule.mutate(checked.data, {
+          onSuccess: () => {
+            commit();
+            toast.success('Schedule saved');
+          },
+        });
       }}
     >
       <Field
@@ -58,7 +65,7 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
         />
       </Field>
       <div>
-        <Button type="submit" variant="primary" loading={schedule.isPending}>
+        <Button type="submit" variant="primary" loading={schedule.isPending} disabled={!dirty}>
           Save
         </Button>
       </div>
@@ -69,7 +76,7 @@ function ScheduleForm({ initial }: { initial: ScheduleSettings }) {
 export function ScheduleTab() {
   const query = useSchedule();
   return (
-    <Panel title="Check schedule">
+    <Panel title="Check schedule" description="How often OpenFix looks for problems.">
       <QueryBoundary query={query}>
         {query.data ? <ScheduleForm initial={query.data} /> : null}
       </QueryBoundary>

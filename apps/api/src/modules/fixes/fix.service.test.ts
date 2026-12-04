@@ -266,6 +266,38 @@ describe('fix pipeline', () => {
     expect(notifications).toEqual(['fix.started', 'fix.needs_input', 'fix.pr_created']);
   });
 
+  it('keeps a completed run as PR open until GitHub reports the outcome', async () => {
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+    const state = vi.spyOn(ctx.container.github, 'pullRequestState');
+    state.mockResolvedValue('open');
+    expect(await ctx.container.fixes.syncPullRequests()).toBe(0);
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+    state.mockRejectedValue(new Error('GitHub is down'));
+    expect(await ctx.container.fixes.syncPullRequests()).toBe(0);
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+    state.mockResolvedValue('merged');
+    expect(await ctx.container.fixes.syncPullRequests()).toBe(1);
+    expect(state).toHaveBeenLastCalledWith(REPO, 7);
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('merged');
+    expect(await ctx.container.fixes.syncPullRequests()).toBe(0);
+    await expect(
+      ctx.container.fixes.postMessage(run.id, 'one more thing', 'me@example.com'),
+    ).rejects.toThrow(/closed/);
+  });
+
+  it('marks a run as closed when its pull request was closed without a merge', async () => {
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    vi.spyOn(ctx.container.github, 'pullRequestState').mockResolvedValue('closed');
+    expect(await ctx.container.fixes.syncPullRequests()).toBe(1);
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('closed');
+  });
+
   it('cancels a waiting run when its sandbox expires so the application is free again', async () => {
     llm = new ScriptedLlm([replyStep('Pin or caret?')]);
     const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');

@@ -59,7 +59,7 @@ function PromptForm({ initial }: { initial: string }) {
 export function PromptTab() {
   const query = usePrompt();
   return (
-    <Panel title="System prompt">
+    <Panel title="System prompt" description="How the agents work on every run.">
       <QueryBoundary query={query}>
         {query.data ? <PromptForm initial={query.data.systemPrompt} /> : null}
       </QueryBoundary>

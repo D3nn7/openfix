@@ -26,6 +26,12 @@ const repositoriesSchema = z.looseObject({
 const repoSchema = z.looseObject({ full_name: z.string(), default_branch: z.string() });
 
 const pullSchema = z.looseObject({ html_url: z.string(), number: z.number() });
+const pullStateSchema = z.looseObject({
+  state: z.string(),
+  merged: z.boolean().nullish(),
+  merged_at: z.string().nullish(),
+});
+export type PullRequestState = 'open' | 'merged' | 'closed';
 
 const manifestConversionSchema = z.looseObject({
   id: z.number(),
@@ -176,6 +182,18 @@ export class GithubApi {
     );
     const [first] = z.array(pullSchema).parse(payload);
     return first ? { url: first.html_url, number: first.number } : null;
+  }
+
+  async pullRequestState(
+    token: string,
+    fullName: string,
+    number: number,
+  ): Promise<PullRequestState> {
+    const pull = pullStateSchema.parse(
+      await this.request(`/repos/${fullName}/pulls/${number}`, { bearer: token }),
+    );
+    if (pull.merged || pull.merged_at) return 'merged';
+    return pull.state === 'open' ? 'open' : 'closed';
   }
 
   async commentOnIssue(
