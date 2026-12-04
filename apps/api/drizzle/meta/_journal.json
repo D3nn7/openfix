@@ -8,6 +8,13 @@
       "when": 1796281492302,
       "tag": "0000_remarkable_alex_wilder",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796364603153,
+      "tag": "0001_majestic_vision",
+      "breakpoints": true
     }
   ]
 }

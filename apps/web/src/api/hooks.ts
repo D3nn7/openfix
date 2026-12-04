@@ -2,12 +2,14 @@ import {
   advisorySchema,
   autofixSchema,
   componentStatusSchema,
+  bulkFindingResultSchema,
   bulkRunResultSchema,
   bulkRunSchema,
   createRunSchema,
   dashboardSchema,
   deliveryResultSchema,
   findingSchema,
+  findingsSettingsSchema,
   fixSchema,
   githubManifestResponseSchema,
   githubStatusSchema,
@@ -28,11 +30,13 @@ import {
   sourceTestResultSchema,
   targetSchema,
   type AutofixSettings,
+  type BulkFindingAction,
   type BulkRunInput,
   type CreateRunInput,
   type CreateSourceInput,
   type CreateTargetInput,
   type FindingQuery,
+  type FindingsSettings,
   type FixSettings,
   type LlmInput,
   type PromptSettings,
@@ -68,6 +72,7 @@ export const keys = {
   log: ['notification-log'] as const,
   schedule: ['settings', 'schedule'] as const,
   autofix: ['settings', 'autofix'] as const,
+  findingsSettings: ['settings', 'findings'] as const,
   fix: ['settings', 'fix'] as const,
   llm: ['settings', 'llm'] as const,
   prompt: ['settings', 'prompt'] as const,
@@ -118,7 +123,7 @@ export function useHealth() {
   });
 }
 
-export function useFindings(query: Partial<FindingQuery>) {
+export function useFindings(query: Partial<FindingQuery>, options: { enabled?: boolean } = {}) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== '') params.set(key, String(value));
@@ -127,6 +132,7 @@ export function useFindings(query: Partial<FindingQuery>) {
     queryKey: keys.findings(query),
     queryFn: () => get(`/api/findings?${params.toString()}`, z.array(findingSchema)),
     refetchInterval: 30_000,
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -211,6 +217,11 @@ export const useSchedule = () =>
   });
 export const useAutofix = () =>
   useQuery({ queryKey: keys.autofix, queryFn: () => get('/api/settings/autofix', autofixSchema) });
+export const useFindingsSettings = () =>
+  useQuery({
+    queryKey: keys.findingsSettings,
+    queryFn: () => get('/api/settings/findings', findingsSettingsSchema),
+  });
 export const useFixSettings = () =>
   useQuery({ queryKey: keys.fix, queryFn: () => get('/api/settings/fix', fixSchema) });
 export const useLlm = () =>
@@ -306,19 +317,16 @@ export function useResourceActions() {
   });
 }
 
-export function useFindingActions() {
+/** Ignore, mute or reopen findings; works for one finding as well as for a selection. */
+export function useBulkFindings() {
   const invalidate = useInvalidate();
-  const refresh = () => invalidate(['findings'], keys.dashboard, keys.resources);
-  return {
-    ignore: useMutation({
-      mutationFn: (id: string) => post(`/api/findings/${id}/ignore`, findingSchema),
-      onSuccess: refresh,
-    }),
-    reopen: useMutation({
-      mutationFn: (id: string) => post(`/api/findings/${id}/reopen`, findingSchema),
-      onSuccess: refresh,
-    }),
-  };
+  return useMutation({
+    mutationFn: (input: BulkFindingAction) =>
+      post('/api/findings/bulk', bulkFindingResultSchema, input),
+    onSuccess: () => {
+      void invalidate(['findings'], keys.dashboard, keys.resources);
+    },
+  });
 }
 
 export function useRunActions() {
@@ -405,6 +413,15 @@ export function useSettingsActions() {
     autofix: useMutation({
       mutationFn: (input: AutofixSettings) => put('/api/settings/autofix', autofixSchema, input),
       onSuccess: (data) => client.setQueryData(keys.autofix, data),
+    }),
+    findings: useMutation({
+      mutationFn: (input: FindingsSettings) =>
+        put('/api/settings/findings', findingsSettingsSchema, input),
+      onSuccess: async (data) => {
+        client.setQueryData(keys.findingsSettings, data);
+        // Which findings count as needed changes with this setting.
+        await invalidate(['findings'], keys.dashboard, keys.resources);
+      },
     }),
     fix: useMutation({
       mutationFn: (input: FixSettings) => put('/api/settings/fix', fixSchema, input),

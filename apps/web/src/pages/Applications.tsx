@@ -43,7 +43,7 @@ function matches(filter: Filter, resource: Resource): boolean {
 
 export function ApplicationsPage() {
   const resources = useResources();
-  const findings = useFindings({ status: 'open', limit: 500 });
+  const findings = useFindings({ status: 'open', awaitingFix: false, limit: 500 });
   const runs = useRuns();
   const { mutate: updateResource, isPending } = useResourceActions();
   const navigate = useNavigate();
@@ -174,6 +174,11 @@ export function ApplicationsPage() {
                         ) : (
                           <span className="text-sm text-muted-foreground">None</span>
                         )}
+                        {resource.awaitingFix > 0 ? (
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {`+${resource.awaitingFix} waiting for a fix`}
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell className="hidden lg:table-cell">
                         {lastRun ? (

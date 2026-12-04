@@ -24,7 +24,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Kbd } from '@/components/ui/kbd';
 import {
   Sidebar,
   SidebarContent,
@@ -44,12 +43,10 @@ import {
 import { needsYou } from '../lib/run';
 import { ThemeRadioItems } from '../ui';
 import { LogoMark } from '../ui/Logo';
-import { useGoToShortcuts } from './shortcuts';
 
 interface NavItem {
   to: string;
   label: string;
-  hint: string;
   icon: LucideIcon;
   count: number | null;
 }
@@ -101,7 +98,6 @@ function UserMenu() {
 }
 
 export function Shell() {
-  useGoToShortcuts();
   const dashboard = useDashboard();
   const runs = useRuns();
   const location = useLocation();
@@ -114,11 +110,11 @@ export function Shell() {
   const waitingRuns = (runs.data ?? []).filter(needsYou).length;
 
   const nav: NavItem[] = [
-    { to: '/overview', label: 'Overview', hint: 'o', icon: LayoutDashboard, count: null },
-    { to: '/findings', label: 'Findings', hint: 'f', icon: Bug, count: openFindings || null },
-    { to: '/applications', label: 'Applications', hint: 'a', icon: Package, count: null },
-    { to: '/runs', label: 'Runs', hint: 'r', icon: Wrench, count: waitingRuns || null },
-    { to: '/settings', label: 'Settings', hint: 's', icon: SettingsIcon, count: null },
+    { to: '/overview', label: 'Overview', icon: LayoutDashboard, count: null },
+    { to: '/findings', label: 'Findings', icon: Bug, count: openFindings || null },
+    { to: '/applications', label: 'Applications', icon: Package, count: null },
+    { to: '/runs', label: 'Runs', icon: Wrench, count: waitingRuns || null },
+    { to: '/settings', label: 'Settings', icon: SettingsIcon, count: null },
   ];
 
   return (
@@ -140,22 +136,11 @@ export function Shell() {
                     <SidebarMenuButton
                       asChild
                       isActive={location.pathname.startsWith(item.to)}
-                      className="group/nav data-[active=true]:shadow-[inset_2px_0_0_var(--brand)]"
+                      className="data-[active=true]:shadow-[inset_2px_0_0_var(--brand)]"
                     >
                       <NavLink to={item.to}>
                         <item.icon />
                         <span>{item.label}</span>
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto hidden items-center gap-0.5 group-hover/nav:flex"
-                        >
-                          <Kbd className="bg-sidebar-foreground/10 text-sidebar-foreground/80">
-                            g
-                          </Kbd>
-                          <Kbd className="bg-sidebar-foreground/10 text-sidebar-foreground/80">
-                            {item.hint}
-                          </Kbd>
-                        </span>
                       </NavLink>
                     </SidebarMenuButton>
                     {item.count ? (

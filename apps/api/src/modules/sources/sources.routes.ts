@@ -1,5 +1,7 @@
 import {
   advisorySchema,
+  bulkFindingActionSchema,
+  bulkFindingResultSchema,
   createSourceSchema,
   findingQuerySchema,
   findingSchema,
@@ -93,6 +95,12 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
     '/api/findings/:id/advisory',
     { schema: { params: idParams, response: { 200: advisorySchema.nullable() } } },
     (request) => advisories.forFinding(request.params.id),
+  );
+
+  app.post(
+    '/api/findings/bulk',
+    { schema: { body: bulkFindingActionSchema, response: { 200: bulkFindingResultSchema } } },
+    (request) => findings.bulk(request.body),
   );
 
   app.post(

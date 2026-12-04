@@ -11,6 +11,13 @@ export const DEFAULT_SCHEDULE: ScheduleSettings = {
   securityIntervalMinutes: 1440,
 };
 
+export const findingsSettingsSchema = z.object({
+  /** List vulnerabilities without an upstream fix apart and keep them out of the counts. */
+  separateNoFix: z.boolean(),
+});
+export type FindingsSettings = z.infer<typeof findingsSettingsSchema>;
+export const DEFAULT_FINDINGS_SETTINGS: FindingsSettings = { separateNoFix: true };
+
 export const autofixSchema = z.object({
   enabled: z.boolean(),
   minSeverity: severitySchema,

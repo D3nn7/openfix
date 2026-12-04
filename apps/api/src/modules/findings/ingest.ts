@@ -4,6 +4,7 @@ import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { findings, resources } from '../../platform/db/schema';
 import type { RawFinding, SourceSnapshot } from '../sources/source';
+import { isNoFix } from './no-fix';
 
 export interface IngestedFinding {
   id: string;
@@ -13,11 +14,15 @@ export interface IngestedFinding {
   resourceId: string;
   resourceName: string;
   resourceExcluded: boolean;
+  /** The source reports no upstream fix yet. */
+  noFix: boolean;
 }
 
 export interface IngestResult {
   created: IngestedFinding[];
   reopened: IngestedFinding[];
+  /** Open findings that had no upstream fix before and have one now. */
+  fixAvailable: IngestedFinding[];
   resolved: IngestedFinding[];
   resourcesRemoved: number;
 }
@@ -124,6 +129,7 @@ export async function ingestSnapshot(
         resourceId: row.resourceId,
         resourceName: resource?.name ?? 'unknown',
         resourceExcluded: resource?.excluded ?? false,
+        noFix: isNoFix(row.kind, row.details),
       };
     };
 
@@ -137,6 +143,7 @@ export async function ingestSnapshot(
     const seen = new Set<string>();
     const created: IngestedFinding[] = [];
     const reopened: IngestedFinding[] = [];
+    const fixAvailable: IngestedFinding[] = [];
     const touchedIds: string[] = [];
     const toInsert: Array<typeof findings.$inferInsert> = [];
 
@@ -169,6 +176,7 @@ export async function ingestSnapshot(
           .set({
             status: 'open',
             resolvedAt: null,
+            mutedUntil: null,
             notifiedAt: null,
             severity: raw.severity,
             title: raw.title,
@@ -180,7 +188,7 @@ export async function ingestSnapshot(
           .returning();
         if (updated) reopened.push(toBrief(updated));
       } else if (hasChanged(row, raw)) {
-        await tx
+        const [updated] = await tx
           .update(findings)
           .set({
             severity: raw.severity,
@@ -189,7 +197,16 @@ export async function ingestSnapshot(
             details: raw.details,
             lastSeenAt: now,
           })
-          .where(eq(findings.id, row.id));
+          .where(eq(findings.id, row.id))
+          .returning();
+        if (
+          updated &&
+          row.status === 'open' &&
+          isNoFix(row.kind, row.details) &&
+          !isNoFix(updated.kind, updated.details)
+        ) {
+          fixAvailable.push(toBrief(updated));
+        }
       } else {
         touchedIds.push(row.id);
       }
@@ -235,6 +252,6 @@ export async function ingestSnapshot(
       resolved.push(...rows.map(toBrief));
     }
 
-    return { created, reopened, resolved, resourcesRemoved: removedIds.length };
+    return { created, reopened, fixAvailable, resolved, resourcesRemoved: removedIds.length };
   });
 }

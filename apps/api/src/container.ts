@@ -104,15 +104,15 @@ export function createContainer(deps: ContainerDeps): Container {
     deps.sourceFactories,
   );
   const sources = new SourcesService(db, box, registry);
-  const findings = new FindingsService(db, clock);
+  const findings = new FindingsService(db, clock, settings);
   const advisories = new AdvisoryService(
     findings,
     deps.advisoryLookup ?? new OsvAdvisoryLookup(fetchFn),
     clock,
     logger,
   );
-  const resources = new ResourcesService(db, github);
-  const checks = new CheckService(db, clock, logger, sources, findings, notifications);
+  const resources = new ResourcesService(db, github, settings);
+  const checks = new CheckService(db, clock, logger, sources, findings, notifications, settings);
   const llm = new LlmService(settings, fetchFn);
   const runtime =
     deps.runtime ??

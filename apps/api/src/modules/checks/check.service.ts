@@ -7,6 +7,7 @@ import { errorMessage } from '../../platform/errors';
 import type { Logger } from '../../platform/logger';
 import type { IngestResult } from '../findings/ingest';
 import type { FindingsService } from '../findings/findings.service';
+import type { FindingPolicy } from '../findings/no-fix';
 import type { NotificationEmitter } from '../notifications/notifications.service';
 import type { CheckScope } from '../sources/source';
 import { describeCoolifyError } from '../sources/coolify/coolify.client';
@@ -33,6 +34,7 @@ export class CheckService {
     private readonly sources: SourcesService,
     private readonly findings: FindingsService,
     private readonly notifications: NotificationEmitter,
+    private readonly policy: FindingPolicy,
   ) {}
 
   onIngested(hook: AfterIngestHook): void {
@@ -61,6 +63,7 @@ export class CheckService {
       await this.finish(checkRun?.id, status, warningText, {
         created: result.created.length,
         reopened: result.reopened.length,
+        fixAvailable: result.fixAvailable.length,
         resolved: result.resolved.length,
         resources: snapshot.resources.length,
         warnings: snapshot.warnings,
@@ -105,9 +108,12 @@ export class CheckService {
   }
 
   private async notifyChanges(source: SourceRow, result: IngestResult): Promise<void> {
-    const fresh = [...result.created, ...result.reopened].filter(
-      (finding) => !finding.resourceExcluded,
-    );
+    // Findings without an upstream fix are not actionable: they are announced once a fix exists.
+    const separate = await this.policy.separateNoFix();
+    const fresh = [
+      ...[...result.created, ...result.reopened].filter((finding) => !(separate && finding.noFix)),
+      ...result.fixAvailable,
+    ].filter((finding) => !finding.resourceExcluded);
     if (fresh.length > 0) {
       await this.notifications.emit({
         event: 'finding.new',

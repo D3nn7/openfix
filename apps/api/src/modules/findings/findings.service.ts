@@ -1,18 +1,29 @@
-import type { Finding, FindingKind, FindingQuery, FindingStatus, Severity } from '@openfix/shared';
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import type {
+  BulkFindingAction,
+  BulkFindingResult,
+  Finding,
+  FindingKind,
+  FindingQuery,
+  FindingStatus,
+  Severity,
+} from '@openfix/shared';
+import { and, desc, eq, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { findings, fixRunFindings, fixRuns, resources, sources } from '../../platform/db/schema';
 import { conflict, notFound } from '../../platform/errors';
 import type { SourceSnapshot } from '../sources/source';
 import { ingestSnapshot, type IngestResult } from './ingest';
+import { isNoFix, neededCondition, noFixCondition, type FindingPolicy } from './no-fix';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_RUN_STATUSES = sql`('queued', 'provisioning', 'running', 'finalizing', 'awaiting_approval', 'waiting')`;
 
 export class FindingsService {
   constructor(
     private readonly db: Database,
     private readonly clock: Clock,
+    private readonly policy: FindingPolicy,
   ) {}
 
   ingest(sourceId: string, snapshot: SourceSnapshot): Promise<IngestResult> {
@@ -24,6 +35,11 @@ export class FindingsService {
     if (query.severity) conditions.push(eq(findings.severity, query.severity));
     if (query.resourceId) conditions.push(eq(findings.resourceId, query.resourceId));
     if (query.kind) conditions.push(eq(findings.kind, query.kind));
+    const separate = await this.policy.separateNoFix();
+    if (query.awaitingFix !== undefined) {
+      if (query.awaitingFix) conditions.push(separate ? noFixCondition() : sql`false`);
+      else conditions.push(neededCondition(separate));
+    }
     const rows = await this.baseQuery()
       .where(and(...conditions))
       .orderBy(
@@ -31,18 +47,20 @@ export class FindingsService {
         desc(findings.lastSeenAt),
       )
       .limit(query.limit);
-    return rows.map(toDto);
+    return rows.map((row) => toDto(row, separate));
   }
 
   async get(id: string): Promise<Finding> {
     const [row] = await this.baseQuery().where(eq(findings.id, id)).limit(1);
     if (!row) throw notFound('Finding');
-    return toDto(row);
+    return toDto(row, await this.policy.separateNoFix());
   }
 
   async getMany(ids: string[]): Promise<Finding[]> {
-    const rows = await this.baseQuery().where(sql`${findings.id} in ${ids}`);
-    return rows.map(toDto);
+    if (ids.length === 0) return [];
+    const rows = await this.baseQuery().where(inArray(findings.id, ids));
+    const separate = await this.policy.separateNoFix();
+    return rows.map((row) => toDto(row, separate));
   }
 
   async setStatus(
@@ -51,20 +69,81 @@ export class FindingsService {
   ): Promise<Finding> {
     const finding = await this.get(id);
     if (finding.status === 'resolved') throw conflict('Resolved findings cannot be changed');
-    await this.db.update(findings).set({ status }).where(eq(findings.id, id));
+    await this.db.update(findings).set({ status, mutedUntil: null }).where(eq(findings.id, id));
     return this.get(id);
   }
 
+  /**
+   * Ignore, mute or reopen many findings at once. Findings that cannot take the action (unknown,
+   * resolved, already in the target state) are skipped instead of failing the whole batch.
+   */
+  async bulk(request: BulkFindingAction): Promise<BulkFindingResult> {
+    const ids = [...new Set(request.ids)];
+    let changed: Array<{ id: string }>;
+    switch (request.action) {
+      case 'ignore':
+        changed = await this.db
+          .update(findings)
+          .set({ status: 'ignored', mutedUntil: null })
+          .where(and(inArray(findings.id, ids), inArray(findings.status, ['open', 'muted'])))
+          .returning({ id: findings.id });
+        break;
+      case 'mute':
+        changed = await this.db
+          .update(findings)
+          .set({
+            status: 'muted',
+            mutedUntil: new Date(this.clock().getTime() + request.days * DAY_MS),
+          })
+          .where(and(inArray(findings.id, ids), inArray(findings.status, ['open', 'muted'])))
+          .returning({ id: findings.id });
+        break;
+      case 'reopen':
+        changed = await this.db
+          .update(findings)
+          .set({ status: 'open', mutedUntil: null })
+          .where(and(inArray(findings.id, ids), inArray(findings.status, ['ignored', 'muted'])))
+          .returning({ id: findings.id });
+        break;
+    }
+    return { updated: changed.length, skipped: ids.length - changed.length };
+  }
+
+  /** Muted findings whose time is up become open again. Returns how many came back. */
+  async unmuteExpired(): Promise<number> {
+    const rows = await this.db
+      .update(findings)
+      .set({ status: 'open', mutedUntil: null })
+      .where(and(eq(findings.status, 'muted'), lte(findings.mutedUntil, this.clock())))
+      .returning({ id: findings.id });
+    return rows.length;
+  }
+
+  /** Open findings per severity. Vulnerabilities waiting for an upstream fix are left out. */
   async openCountsBySeverity(): Promise<Record<Severity, number>> {
+    const separate = await this.policy.separateNoFix();
     const rows = await this.db
       .select({ severity: findings.severity, count: sql<number>`count(*)::int` })
       .from(findings)
       .innerJoin(resources, eq(resources.id, findings.resourceId))
-      .where(and(eq(findings.status, 'open'), eq(resources.excluded, false)))
+      .where(
+        and(eq(findings.status, 'open'), eq(resources.excluded, false), neededCondition(separate)),
+      )
       .groupBy(findings.severity);
     const counts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
     for (const row of rows) counts[row.severity as Severity] = row.count;
     return counts;
+  }
+
+  /** Open vulnerabilities that wait for an upstream fix; 0 while the setting is off. */
+  async awaitingFixCount(): Promise<number> {
+    if (!(await this.policy.separateNoFix())) return 0;
+    const [row] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(findings)
+      .innerJoin(resources, eq(resources.id, findings.resourceId))
+      .where(and(eq(findings.status, 'open'), eq(resources.excluded, false), noFixCondition()));
+    return row?.count ?? 0;
   }
 
   private baseQuery() {
@@ -84,6 +163,7 @@ export class FindingsService {
         firstSeenAt: findings.firstSeenAt,
         lastSeenAt: findings.lastSeenAt,
         resolvedAt: findings.resolvedAt,
+        mutedUntil: findings.mutedUntil,
         activeRunId: sql<string | null>`(
           select fr.id from ${fixRunFindings} frf
           join ${fixRuns} fr on fr.id = frf.run_id
@@ -112,10 +192,11 @@ interface FindingJoinRow {
   firstSeenAt: Date;
   lastSeenAt: Date;
   resolvedAt: Date | null;
+  mutedUntil: Date | null;
   activeRunId: string | null;
 }
 
-function toDto(row: FindingJoinRow): Finding {
+function toDto(row: FindingJoinRow, separateNoFix: boolean): Finding {
   return {
     id: row.id,
     sourceId: row.sourceId,
@@ -131,6 +212,8 @@ function toDto(row: FindingJoinRow): Finding {
     firstSeenAt: row.firstSeenAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
+    mutedUntil: row.mutedUntil?.toISOString() ?? null,
+    awaitingFix: separateNoFix && isNoFix(row.kind, row.details),
     activeRunId: row.activeRunId,
   };
 }

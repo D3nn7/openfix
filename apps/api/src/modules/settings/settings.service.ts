@@ -1,15 +1,18 @@
 import {
   autofixSchema,
   DEFAULT_AUTOFIX,
+  DEFAULT_FINDINGS_SETTINGS,
   DEFAULT_FIX,
   DEFAULT_LLM,
   DEFAULT_SCHEDULE,
   DEFAULT_SYSTEM_PROMPT,
+  findingsSettingsSchema,
   fixSchema,
   llmSchema,
   promptSchema,
   scheduleSchema,
   type AutofixSettings,
+  type FindingsSettings,
   type FixSettings,
   type LlmInput,
   type LlmProvider,
@@ -22,6 +25,7 @@ import type { SettingsStore } from '../../platform/settings/settings.store';
 const KEYS = {
   schedule: 'schedule',
   autofix: 'autofix',
+  findings: 'findings',
   fix: 'fix',
   llm: 'llm',
   llmApiKey: 'llm.apiKey',
@@ -59,6 +63,19 @@ export class SettingsService {
   async setAutofix(value: AutofixSettings): Promise<AutofixSettings> {
     await this.store.setJson(KEYS.autofix, value);
     return value;
+  }
+
+  getFindings(): Promise<FindingsSettings> {
+    return this.store.getJson(KEYS.findings, findingsSettingsSchema, DEFAULT_FINDINGS_SETTINGS);
+  }
+
+  async setFindings(value: FindingsSettings): Promise<FindingsSettings> {
+    await this.store.setJson(KEYS.findings, value);
+    return value;
+  }
+
+  async separateNoFix(): Promise<boolean> {
+    return (await this.getFindings()).separateNoFix;
   }
 
   getFix(): Promise<FixSettings> {

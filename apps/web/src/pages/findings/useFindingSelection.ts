@@ -1,25 +1,35 @@
 import { isRunActive, type Finding, type Resource } from '@openfix/shared';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRuns } from '../../api/hooks';
+import { canSelect } from '../../lib/finding';
 
 export interface FindingSelection {
+  /** Selected findings, in list order. Findings that left the list drop out by themselves. */
   rows: Finding[];
   isSelected: (finding: Finding) => boolean;
+  isSelectable: (finding: Finding) => boolean;
   isFixable: (finding: Finding) => boolean;
   /** Plain-language reason why a finding cannot be fixed right now, or null. */
   blockedReason: (finding: Finding) => string | null;
   /** The run that currently holds the application, if any. */
   busyRunId: (resourceId: string) => string | null;
-  toggle: (finding: Finding, on: boolean) => void;
+  /** `range` (shift-click) extends from the last toggled finding to this one. */
+  toggle: (finding: Finding, on: boolean, range?: boolean) => void;
   toggleMany: (findings: Finding[], on: boolean) => void;
   clear: () => void;
 }
 
+/**
+ * Selection over the findings currently listed, in the order they are shown (`ordered`).
+ * Every open, muted or ignored finding can be selected; what can be done with the selection is
+ * decided per action.
+ */
 export function useFindingSelection(
-  findings: Finding[],
+  ordered: Finding[],
   resourceById: Map<string, Resource>,
 ): FindingSelection {
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | null>(null);
   const runs = useRuns();
   // The API allows one open run per application (running or waiting for a person).
   const busyRuns = useMemo(() => {
@@ -33,13 +43,14 @@ export function useFindingSelection(
   }, [runs.data]);
 
   const rows = useMemo(
-    () => findings.filter((finding) => selected.includes(finding.id)),
-    [findings, selected],
+    () => ordered.filter((finding) => selected.has(finding.id)),
+    [ordered, selected],
   );
 
   const blockedReason = useCallback(
     (finding: Finding): string | null => {
       if (finding.status !== 'open') return null;
+      if (finding.awaitingFix) return 'No upstream fix yet';
       if (finding.activeRunId !== null || busyRuns.has(finding.resourceId))
         return 'A fix run is in progress';
       const resource = resourceById.get(finding.resourceId);
@@ -55,21 +66,43 @@ export function useFindingSelection(
   );
 
   const toggleMany = useCallback((list: Finding[], on: boolean) => {
-    const ids = new Set(list.map((finding) => finding.id));
-    setSelected((current) => [
-      ...current.filter((id) => !ids.has(id)),
-      ...(on ? list.map((finding) => finding.id) : []),
-    ]);
+    const ids = list.filter(canSelect).map((finding) => finding.id);
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   }, []);
+
+  const toggle = useCallback(
+    (finding: Finding, on: boolean, range = false) => {
+      const from = anchor.current ? ordered.findIndex((entry) => entry.id === anchor.current) : -1;
+      const to = ordered.findIndex((entry) => entry.id === finding.id);
+      if (range && from >= 0 && to >= 0) {
+        toggleMany(ordered.slice(Math.min(from, to), Math.max(from, to) + 1), on);
+      } else {
+        toggleMany([finding], on);
+      }
+      anchor.current = finding.id;
+    },
+    [ordered, toggleMany],
+  );
 
   return {
     rows,
-    isSelected: (finding) => selected.includes(finding.id),
+    isSelected: (finding) => selected.has(finding.id),
+    isSelectable: canSelect,
     isFixable,
     blockedReason,
     busyRunId: (resourceId) => busyRuns.get(resourceId) ?? null,
-    toggle: (finding, on) => toggleMany([finding], on),
+    toggle,
     toggleMany,
-    clear: () => setSelected([]),
+    clear: () => {
+      anchor.current = null;
+      setSelected(new Set());
+    },
   };
 }

@@ -2,8 +2,13 @@ import { useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Toaster } from '@/components/ui/sonner';
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastApi {
-  success: (text: string) => void;
+  success: (text: string, action?: ToastAction) => void;
   error: (text: string) => void;
 }
 
@@ -19,7 +24,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export function useToast(): ToastApi {
   return useMemo<ToastApi>(
     () => ({
-      success: (text) => void toast.success(text),
+      success: (text, action) =>
+        void toast.success(
+          text,
+          action ? { action: { label: action.label, onClick: action.onClick } } : {},
+        ),
       error: (text) => void toast.error(text, { duration: 8000 }),
     }),
     [],

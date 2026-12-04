@@ -4,6 +4,7 @@ import type { Clock } from '../../platform/clock';
 import type { Logger } from '../../platform/logger';
 import type { SettingsStore } from '../../platform/settings/settings.store';
 import type { FindingsService } from '../findings/findings.service';
+import { isNoFix } from '../findings/no-fix';
 import {
   assessFixability,
   type RepoAccess,
@@ -39,7 +40,7 @@ export class AutofixService {
 
     const now = this.clock();
     const accessible = await this.repoAccess.accessibleRepos();
-    const open = await this.findings.list({ status: 'open', limit: 500 });
+    const open = await this.findings.list({ status: 'open', awaitingFix: false, limit: 500 });
     const blocked = await this.runs.blockedFindingIds(
       new Date(now.getTime() - ACTIVE_WINDOW_MS),
       new Date(now.getTime() - FAILURE_COOLDOWN_MS),
@@ -48,7 +49,7 @@ export class AutofixService {
     const byResource = new Map<string, Finding[]>();
     for (const finding of open) {
       if (blocked.has(finding.id) || !meetsSeverity(finding.severity, config.minSeverity)) continue;
-      if (finding.kind === 'vulnerability' && finding.details['fixAvailable'] === false) continue;
+      if (isNoFix(finding.kind, finding.details)) continue;
       byResource.set(finding.resourceId, [...(byResource.get(finding.resourceId) ?? []), finding]);
     }
 

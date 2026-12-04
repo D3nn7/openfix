@@ -1,0 +1,26 @@
+import { sql, type SQL } from 'drizzle-orm';
+import { findings } from '../../platform/db/schema';
+
+/** Where the "separate findings without an upstream fix" setting is read from. */
+export interface FindingPolicy {
+  separateNoFix(): Promise<boolean>;
+}
+
+/**
+ * A vulnerability the source reports as not fixable upstream yet. Once the source reports a fix
+ * the flag flips on the next check and the finding counts as needed again.
+ */
+export function isNoFix(kind: string, details: Record<string, unknown>): boolean {
+  return kind === 'vulnerability' && details['fixAvailable'] === false;
+}
+
+/** SQL twin of {@link isNoFix} for the `findings` table. */
+export function noFixCondition(): SQL {
+  // coalesce: a missing flag must read as "false", not NULL, or `not (...)` would drop the row.
+  return sql`(${findings.kind} = 'vulnerability' and coalesce(${findings.details}->>'fixAvailable', '') = 'false')`;
+}
+
+/** Condition that keeps findings waiting for an upstream fix out of counts, when the setting is on. */
+export function neededCondition(separateNoFix: boolean): SQL {
+  return separateNoFix ? sql`not ${noFixCondition()}` : sql`true`;
+}

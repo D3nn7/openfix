@@ -5,6 +5,7 @@ import { PageHead } from '../ui';
 import { AccountTab } from './settings/AccountTab';
 import { AiSection } from './settings/AiSection';
 import { AutofixTab } from './settings/AutofixTab';
+import { FindingsSection } from './settings/FindingsSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { SourcesSection } from './settings/SourcesSection';
 
@@ -12,6 +13,7 @@ const SECTIONS = [
   { id: 'sources', label: 'Sources' },
   { id: 'ai', label: 'AI model' },
   { id: 'github', label: 'GitHub' },
+  { id: 'findings', label: 'Findings' },
   { id: 'fixing', label: 'Fixing' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'account', label: 'Account' },
@@ -64,6 +66,7 @@ export function SettingsPage() {
           {tab === 'sources' ? <SourcesSection /> : null}
           {tab === 'ai' ? <AiSection /> : null}
           {tab === 'github' ? <GithubPanel /> : null}
+          {tab === 'findings' ? <FindingsSection /> : null}
           {tab === 'fixing' ? <AutofixTab /> : null}
           {tab === 'notifications' ? <NotificationsSection /> : null}
           {tab === 'account' ? <AccountTab /> : null}

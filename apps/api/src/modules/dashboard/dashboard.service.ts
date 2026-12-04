@@ -48,13 +48,14 @@ export class DashboardService {
       .where(inArray(fixRuns.status, ['awaiting_approval', 'waiting']));
     return {
       openBySeverity: await this.findings.openCountsBySeverity(),
+      awaitingFix: await this.findings.awaitingFixCount(),
       resources: { total: total?.value ?? 0, excluded: excluded?.value ?? 0 },
       runs: {
         active: (await this.runs.countActive()) + (awaiting?.value ?? 0),
         last24h: recent?.value ?? 0,
       },
       lastCheckAt: last?.value ? new Date(last.value).toISOString() : null,
-      recentFindings: await this.findings.list({ status: 'open', limit: 8 }),
+      recentFindings: await this.findings.list({ status: 'open', awaitingFix: false, limit: 8 }),
       recentRuns: await this.runs.list(5),
     };
   }

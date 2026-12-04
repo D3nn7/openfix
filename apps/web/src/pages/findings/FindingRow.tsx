@@ -1,6 +1,6 @@
 import type { Finding } from '@openfix/shared';
 import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button as ShadButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -8,14 +8,18 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { useFindingActions } from '../../api/hooks';
-import { KIND_LABEL, detailString } from '../../lib/finding';
-import { relativeTime } from '../../lib/format';
+import { KIND_LABEL, canReopen, canTriage, detailString } from '../../lib/finding';
+import { formatShortDate, relativeTime } from '../../lib/format';
 import { SeverityBadge } from '../../ui';
 import { FindingDetails } from './FindingDetails';
+import { CustomMuteDialog, MuteItems } from './MuteMenu';
+import { useTriage } from './useTriage';
 import type { FindingSelection } from './useFindingSelection';
 
 interface FindingRowProps {
@@ -30,24 +34,32 @@ function metaLine(finding: Finding): string {
   const installed = detailString(finding.details, 'installedVersion');
   const fixedIn = detailString(finding.details, 'fixedIn');
   if (pkg) parts.push(`${pkg}${installed ? ` ${installed}` : ''}${fixedIn ? ` → ${fixedIn}` : ''}`);
+  if (finding.awaitingFix) parts.push('no upstream fix yet');
+  if (finding.status === 'muted' && finding.mutedUntil)
+    parts.push(`muted until ${formatShortDate(finding.mutedUntil)}`);
   parts.push(`seen ${relativeTime(finding.lastSeenAt)}`);
   return parts.join(' · ');
 }
 
 export function FindingRow({ finding, selection, onFix }: FindingRowProps) {
   const [open, setOpen] = useState(false);
-  const { ignore, reopen } = useFindingActions();
+  const [muting, setMuting] = useState(false);
+  const triage = useTriage();
   const fixable = selection.isFixable(finding);
+  const shiftHeld = useRef(false);
 
   return (
     <li className={cn('border-b last:border-b-0', open && 'bg-muted/30')}>
       <div className="flex items-start gap-3 px-4 py-3">
         <div className="mt-0.5 grid size-5 shrink-0 place-items-center">
-          {fixable ? (
+          {selection.isSelectable(finding) ? (
             <Checkbox
               aria-label={`Select ${finding.title}`}
               checked={selection.isSelected(finding)}
-              onCheckedChange={(on) => selection.toggle(finding, on === true)}
+              onClick={(event) => {
+                shiftHeld.current = event.shiftKey;
+              }}
+              onCheckedChange={(on) => selection.toggle(finding, on === true, shiftHeld.current)}
             />
           ) : null}
         </div>
@@ -87,11 +99,26 @@ export function FindingRow({ finding, selection, onFix }: FindingRowProps) {
             {fixable ? (
               <DropdownMenuItem onSelect={() => onFix([finding])}>Fix only this</DropdownMenuItem>
             ) : null}
-            {finding.status === 'open' ? (
-              <DropdownMenuItem onSelect={() => ignore.mutate(finding.id)}>Ignore</DropdownMenuItem>
+            {canTriage(finding) ? (
+              <>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Mute for…</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <MuteItems
+                      onMute={(days) => triage.run([finding], { action: 'mute', days })}
+                      onCustom={() => setMuting(true)}
+                    />
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuItem onSelect={() => triage.run([finding], { action: 'ignore' })}>
+                  Ignore
+                </DropdownMenuItem>
+              </>
             ) : null}
-            {finding.status === 'ignored' ? (
-              <DropdownMenuItem onSelect={() => reopen.mutate(finding.id)}>Reopen</DropdownMenuItem>
+            {canReopen(finding) ? (
+              <DropdownMenuItem onSelect={() => triage.run([finding], { action: 'reopen' })}>
+                Reopen
+              </DropdownMenuItem>
             ) : null}
             {finding.activeRunId ? (
               <DropdownMenuItem asChild>
@@ -101,6 +128,13 @@ export function FindingRow({ finding, selection, onFix }: FindingRowProps) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {muting ? (
+        <CustomMuteDialog
+          count={1}
+          onMute={(days) => triage.run([finding], { action: 'mute', days })}
+          onClose={() => setMuting(false)}
+        />
+      ) : null}
       {open ? (
         <div className="border-t bg-muted/20 px-4 py-4 pl-[3.25rem]">
           <FindingDetails finding={finding} />

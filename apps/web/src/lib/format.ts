@@ -21,6 +21,13 @@ export function relativeTime(iso: string | null | undefined, now = Date.now()): 
   return future ? `in ${value}` : `${value} ago`;
 }
 
+/** "Jun 8" – the date in the browser's locale, without the year. */
+export function formatShortDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'unknown';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '–';
   const seconds = Math.round(ms / 1000);

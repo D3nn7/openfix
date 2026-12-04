@@ -1,5 +1,5 @@
 import { SEVERITIES, type Finding, type Severity } from '@openfix/shared';
-import { ArrowRight, CircleAlert, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleAlert, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -112,7 +112,7 @@ function NeedsYou() {
 
 function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
   const dashboard = useDashboard();
-  const findings = useFindings({ status: 'open', limit: 500 });
+  const findings = useFindings({ status: 'open', awaitingFix: false, limit: 500 });
   const resources = useResources();
   const resourceById = useMemo(
     () => new Map((resources.data ?? []).map((resource) => [resource.id, resource])),
@@ -124,6 +124,7 @@ function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
   const counts: Partial<Record<Severity, number>> = dashboard.data?.openBySeverity ?? {};
   const total = Object.values(counts).reduce((sum, value) => sum + (value ?? 0), 0);
   const max = Math.max(1, ...Object.values(counts).map((value) => value ?? 0));
+  const waitingForFix = dashboard.data?.awaitingFix ?? 0;
 
   return (
     <Panel
@@ -138,33 +139,53 @@ function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
         ) : null
       }
     >
-      {total === 0 ? (
-        <EmptyState>No open findings. Everything looks good.</EmptyState>
-      ) : (
-        <ul>
-          {[...SEVERITIES].reverse().map((severity) => {
-            const value = counts[severity] ?? 0;
-            if (value === 0) return null;
-            return (
-              <li key={severity} className="border-b last:border-b-0">
-                <Link
-                  to={`/findings?severity=${severity}`}
-                  className="flex items-center gap-4 px-5 py-3 hover:bg-accent/50"
-                >
-                  <SeverityBadge severity={severity} />
-                  <span aria-hidden="true" className="h-1.5 flex-1 rounded-sm bg-muted">
-                    <span
-                      className={cn('block h-full rounded-sm bg-current', severityText[severity])}
-                      style={{ width: `${Math.max(6, (value / max) * 100)}%` }}
-                    />
-                  </span>
-                  <span className="w-8 text-right text-lg font-semibold tabular-nums">{value}</span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <>
+        {total === 0 ? (
+          <EmptyState>
+            {waitingForFix > 0
+              ? 'Nothing needs fixing right now.'
+              : 'No open findings. Everything looks good.'}
+          </EmptyState>
+        ) : (
+          <ul>
+            {[...SEVERITIES].reverse().map((severity) => {
+              const value = counts[severity] ?? 0;
+              if (value === 0) return null;
+              return (
+                <li key={severity} className="border-b last:border-b-0">
+                  <Link
+                    to={`/findings?severity=${severity}`}
+                    className="flex items-center gap-4 px-5 py-3 hover:bg-accent/50"
+                  >
+                    <SeverityBadge severity={severity} />
+                    <span aria-hidden="true" className="h-1.5 flex-1 rounded-sm bg-muted">
+                      <span
+                        className={cn('block h-full rounded-sm bg-current', severityText[severity])}
+                        style={{ width: `${Math.max(6, (value / max) * 100)}%` }}
+                      />
+                    </span>
+                    <span className="w-8 text-right text-lg font-semibold tabular-nums">
+                      {value}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {waitingForFix > 0 ? (
+          <Link
+            to="/findings?section=waiting"
+            className="flex items-center justify-between gap-3 border-t px-5 py-3 text-sm text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+          >
+            <span>
+              <span className="font-medium tabular-nums">{waitingForFix}</span> waiting for an
+              upstream fix
+            </span>
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </Link>
+        ) : null}
+      </>
     </Panel>
   );
 }

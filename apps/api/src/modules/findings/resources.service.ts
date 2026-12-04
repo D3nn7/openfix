@@ -3,6 +3,7 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import type { Database } from '../../platform/db/client';
 import { findings, resources, sources } from '../../platform/db/schema';
 import { notFound } from '../../platform/errors';
+import { neededCondition, noFixCondition, type FindingPolicy } from './no-fix';
 
 export interface RepoAccess {
   accessibleRepos(): Promise<Set<string> | null>;
@@ -30,10 +31,12 @@ export class ResourcesService {
   constructor(
     private readonly db: Database,
     private readonly repoAccess: RepoAccess,
+    private readonly policy: FindingPolicy,
   ) {}
 
   async list(): Promise<Resource[]> {
     const accessible = await this.repoAccess.accessibleRepos();
+    const separate = await this.policy.separateNoFix();
     const rows = await this.db
       .select({
         resource: resources,
@@ -41,13 +44,21 @@ export class ResourcesService {
         openFindings: sql<number>`(
           select count(*)::int from ${findings}
           where ${findings.resourceId} = ${resources.id} and ${findings.status} = 'open'
+            and ${neededCondition(separate)}
+        )`,
+        awaitingFix: sql<number>`(
+          select count(*)::int from ${findings}
+          where ${findings.resourceId} = ${resources.id} and ${findings.status} = 'open'
+            and ${separate ? noFixCondition() : sql`false`}
         )`,
       })
       .from(resources)
       .innerJoin(sources, eq(sources.id, resources.sourceId))
       .where(ne(resources.status, 'removed'))
       .orderBy(resources.name);
-    return rows.map((row) => toDto(row.resource, row.sourceName, row.openFindings, accessible));
+    return rows.map((row) =>
+      toDto(row.resource, row.sourceName, row.openFindings, row.awaitingFix, accessible),
+    );
   }
 
   async get(id: string): Promise<typeof resources.$inferSelect> {
@@ -58,6 +69,7 @@ export class ResourcesService {
 
   async getDto(id: string): Promise<Resource> {
     const accessible = await this.repoAccess.accessibleRepos();
+    const separate = await this.policy.separateNoFix();
     const [row] = await this.db
       .select({
         resource: resources,
@@ -65,6 +77,12 @@ export class ResourcesService {
         openFindings: sql<number>`(
           select count(*)::int from ${findings}
           where ${findings.resourceId} = ${resources.id} and ${findings.status} = 'open'
+            and ${neededCondition(separate)}
+        )`,
+        awaitingFix: sql<number>`(
+          select count(*)::int from ${findings}
+          where ${findings.resourceId} = ${resources.id} and ${findings.status} = 'open'
+            and ${separate ? noFixCondition() : sql`false`}
         )`,
       })
       .from(resources)
@@ -72,7 +90,7 @@ export class ResourcesService {
       .where(and(eq(resources.id, id)))
       .limit(1);
     if (!row) throw notFound('Resource');
-    return toDto(row.resource, row.sourceName, row.openFindings, accessible);
+    return toDto(row.resource, row.sourceName, row.openFindings, row.awaitingFix, accessible);
   }
 
   async update(
@@ -98,6 +116,7 @@ function toDto(
   row: typeof resources.$inferSelect,
   sourceName: string,
   openFindings: number,
+  awaitingFix: number,
   accessible: Set<string> | null,
 ): Resource {
   const fixability = assessFixability(row, accessible);
@@ -116,6 +135,7 @@ function toDto(
     excluded: row.excluded,
     excludeReason: row.excludeReason,
     openFindings,
+    awaitingFix,
     lastSeenAt: row.lastSeenAt.toISOString(),
   };
 }

@@ -2,6 +2,7 @@ import type { Finding, Resource } from '@openfix/shared';
 import { Link } from 'react-router-dom';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { groupByResource } from '../../lib/finding';
 import { countBySeverity } from '../../lib/resource';
 import { Button, SeverityCounts, linkClass } from '../../ui';
 import { FindingRow } from './FindingRow';
@@ -28,23 +29,24 @@ function GroupHeader({
   onFix: (findings: Finding[]) => void;
 }) {
   const fixable = group.filter(selection.isFixable);
-  const selected = fixable.filter(selection.isSelected);
+  const selectable = group.filter(selection.isSelectable);
+  const selected = selectable.filter(selection.isSelected);
   const blocked = group.map(selection.blockedReason).find((reason) => reason !== null) ?? null;
   const busyRun = resource ? selection.busyRunId(resource.id) : null;
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3">
-      {fixable.length > 1 ? (
+      {selectable.length > 1 ? (
         <Checkbox
-          aria-label={`Select all fixable findings of ${name}`}
+          aria-label={`Select all findings of ${name}`}
           checked={
             selected.length === 0
               ? false
-              : selected.length === fixable.length
+              : selected.length === selectable.length
                 ? true
                 : 'indeterminate'
           }
-          onCheckedChange={(on) => selection.toggleMany(fixable, on === true)}
+          onCheckedChange={(on) => selection.toggleMany(selectable, on === true)}
         />
       ) : null}
       <div className="min-w-40 flex-1">
@@ -73,10 +75,7 @@ function GroupHeader({
 }
 
 export function GroupedFindings({ findings, resourceById, selection, onFix }: FindingListProps) {
-  const groups = new Map<string, Finding[]>();
-  for (const finding of findings) {
-    groups.set(finding.resourceId, [...(groups.get(finding.resourceId) ?? []), finding]);
-  }
+  const groups = groupByResource(findings);
 
   return (
     <div className="grid grid-cols-1 gap-4">

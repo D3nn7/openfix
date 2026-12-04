@@ -58,6 +58,7 @@ export const findings = pgTable(
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    mutedUntil: timestamp('muted_until', { withTimezone: true }),
     notifiedAt: timestamp('notified_at', { withTimezone: true }),
   },
   (table) => [

@@ -22,7 +22,8 @@ export interface Worker {
 }
 
 export function createWorker(container: Container): Worker {
-  const { logger, queue, settings, checks, fixes, scheduler, autofix, auth, store } = container;
+  const { logger, queue, settings, checks, fixes, scheduler, autofix, auth, store, findings } =
+    container;
 
   const runner = new JobRunner({
     queue,
@@ -60,6 +61,7 @@ export function createWorker(container: Container): Worker {
       every(MAINTENANCE_MS, 'maintenance', async () => {
         await store.setJson(HEARTBEAT_KEY, { at: container.clock().toISOString() });
         await fixes.expireSandboxes();
+        await findings.unmuteExpired();
         await auth.pruneExpired();
         await queue.prune(RETENTION_MS);
       });

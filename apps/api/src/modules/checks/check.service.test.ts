@@ -127,6 +127,51 @@ describe('CheckService', () => {
     expect(transport.sent[0]?.title).toContain('resolved');
   });
 
+  it('announces a finding without an upstream fix only once a fix exists', async () => {
+    const source = await addSourceAndTarget();
+    const vulnerability = (fixAvailable: boolean) => ({
+      resourceExternalId: 'app-1',
+      kind: 'vulnerability' as const,
+      fingerprint: 'vulnerability:app-1:CVE-7',
+      severity: 'high' as const,
+      title: 'CVE-7 in lodash',
+      summary: fixAvailable ? 'Fix available.' : 'No upstream fix available yet.',
+      details: { fixAvailable },
+    });
+    snapshot = baseSnapshot({ findings: [vulnerability(false)] });
+    await t.container.checks.run(source.id, 'health');
+    expect(transport.sent).toHaveLength(0);
+
+    snapshot = baseSnapshot({ findings: [vulnerability(true)] });
+    await t.container.checks.run(source.id, 'health');
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.title).toContain('1 new finding');
+
+    transport.sent = [];
+    await t.container.checks.run(source.id, 'health');
+    expect(transport.sent).toHaveLength(0);
+  });
+
+  it('still announces findings without an upstream fix when the setting is off', async () => {
+    const source = await addSourceAndTarget();
+    await t.container.settings.setFindings({ separateNoFix: false });
+    snapshot = baseSnapshot({
+      findings: [
+        {
+          resourceExternalId: 'app-1',
+          kind: 'vulnerability',
+          fingerprint: 'vulnerability:app-1:CVE-8',
+          severity: 'high',
+          title: 'CVE-8 in lodash',
+          summary: 'No upstream fix available yet.',
+          details: { fixAvailable: false },
+        },
+      ],
+    });
+    await t.container.checks.run(source.id, 'health');
+    expect(transport.sent).toHaveLength(1);
+  });
+
   it('records failures, notifies once and keeps findings untouched', async () => {
     const source = await addSourceAndTarget();
     await t.container.checks.run(source.id, 'health');

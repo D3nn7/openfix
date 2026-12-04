@@ -1,5 +1,6 @@
 import {
   autofixSchema,
+  findingsSettingsSchema,
   fixSchema,
   llmInputSchema,
   llmSchema,
@@ -32,6 +33,15 @@ export const settingsRoutes: FastifyPluginAsyncZod<{ container: Container }> = a
     '/api/settings/autofix',
     { schema: { body: autofixSchema, response: { 200: autofixSchema } } },
     (request) => settings.setAutofix(request.body),
+  );
+
+  app.get('/api/settings/findings', { schema: { response: { 200: findingsSettingsSchema } } }, () =>
+    settings.getFindings(),
+  );
+  app.put(
+    '/api/settings/findings',
+    { schema: { body: findingsSettingsSchema, response: { 200: findingsSettingsSchema } } },
+    (request) => settings.setFindings(request.body),
   );
 
   app.get('/api/settings/fix', { schema: { response: { 200: fixSchema } } }, () =>

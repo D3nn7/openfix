@@ -9,24 +9,25 @@ import {
 } from '@openfix/shared';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useFindings, useResources } from '../api/hooks';
 import { FixDialog } from '../forms/FixDialog';
-import { KIND_LABEL } from '../lib/finding';
+import { KIND_LABEL, STATUS_LABEL, groupByResource } from '../lib/finding';
 import { Button, EmptyState, PageHead, QueryBoundary, Segmented, Select } from '../ui';
+import { BulkBar } from './findings/BulkBar';
 import { GroupedFindings } from './findings/FindingList';
+import { WaitingSection } from './findings/WaitingSection';
 import { useFindingSelection } from './findings/useFindingSelection';
 
-const STATUS_LABEL: Record<FindingStatus, string> = {
-  open: 'Open',
-  ignored: 'Ignored',
-  resolved: 'Resolved',
-};
-
 const ALL = 'all';
+const WAITING = 'waiting';
 
 function isStatus(value: string | null): value is FindingStatus {
   return FINDING_STATUSES.some((entry) => entry === value);
 }
+
+const inListOrder = (findings: Finding[]): Finding[] =>
+  [...groupByResource(findings).values()].flat();
 
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
@@ -37,31 +38,56 @@ export function FindingsPage() {
   const severity = (params.get('severity') ?? '') as Severity | '';
   const kind = (params.get('kind') ?? '') as FindingKind | '';
   const [fixing, setFixing] = useState<Finding[] | null>(null);
+  // null: not chosen yet, the section opens by itself when nothing else needs attention.
+  const [waitingOpen, setWaitingOpen] = useState<boolean | null>(null);
 
-  const setFilter = (key: string, value: string): void => {
-    const next = new URLSearchParams(params);
-    if (value === '' || value === ALL || (key === 'status' && value === 'open')) next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: true });
-  };
-
-  const findings = useFindings({
-    status,
+  const filters = {
     ...(resourceId ? { resourceId } : {}),
     ...(severity ? { severity } : {}),
     ...(kind ? { kind } : {}),
-  });
+  };
+  // "Open" lists what needs a fix; vulnerabilities without an upstream fix get their own section.
+  const findings = useFindings(
+    status === 'open' ? { status, awaitingFix: false, ...filters } : { status, ...filters },
+  );
+  const waiting = useFindings(
+    { status: 'open', awaitingFix: true, ...filters },
+    { enabled: status === 'open' },
+  );
   const resources = useResources();
   const resourceById = useMemo(
     () => new Map((resources.data ?? []).map((resource) => [resource.id, resource])),
     [resources.data],
   );
   const rows = useMemo(() => findings.data ?? [], [findings.data]);
-  const selection = useFindingSelection(rows, resourceById);
+  const waitingRows = useMemo(
+    () => (status === 'open' ? (waiting.data ?? []) : []),
+    [status, waiting.data],
+  );
+  const ordered = useMemo(
+    () => [...inListOrder(rows), ...inListOrder(waitingRows)],
+    [rows, waitingRows],
+  );
+  const selection = useFindingSelection(ordered, resourceById);
+
+  const setFilter = (key: string, value: string): void => {
+    const next = new URLSearchParams(params);
+    if (value === '' || value === ALL || (key === 'status' && value === 'open')) next.delete(key);
+    else next.set(key, value);
+    if (key !== 'status') next.delete('section');
+    setParams(next, { replace: true });
+    selection.clear();
+  };
+
   const filtered = resourceId !== '' || severity !== '' || kind !== '';
   const applications = [...(resources.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const fixable = status === 'open' ? rows.filter(selection.isFixable) : [];
   const fixableApplications = new Set(fixable.map((finding) => finding.resourceId)).size;
+  const selectable = rows.filter(selection.isSelectable);
+  const selectedHere = selectable.filter(selection.isSelected).length;
+  const showWaiting = waitingRows.length > 0;
+  const waitingIsOpen =
+    waitingOpen ?? (params.get('section') === WAITING || (rows.length === 0 && showWaiting));
 
   return (
     <>
@@ -120,7 +146,10 @@ export function FindingsPage() {
             <Button
               small
               variant="ghost"
-              onClick={() => setParams(status === 'open' ? {} : { status }, { replace: true })}
+              onClick={() => {
+                setParams(status === 'open' ? {} : { status }, { replace: true });
+                selection.clear();
+              }}
             >
               Clear
             </Button>
@@ -133,30 +162,64 @@ export function FindingsPage() {
             {filtered
               ? 'No findings match these filters.'
               : status === 'open'
-                ? 'No open findings. Nothing to do here.'
+                ? showWaiting
+                  ? 'Nothing needs fixing right now.'
+                  : 'No open findings. Nothing to do here.'
                 : `No ${STATUS_LABEL[status].toLowerCase()} findings.`}
           </EmptyState>
         ) : (
+          <>
+            {selectable.length > 0 ? (
+              <div className="flex items-center gap-3 px-1">
+                <Checkbox
+                  aria-label="Select all findings in the list"
+                  checked={
+                    selectedHere === 0
+                      ? false
+                      : selectedHere === selectable.length
+                        ? true
+                        : 'indeterminate'
+                  }
+                  onCheckedChange={(on) => selection.toggleMany(selectable, on === true)}
+                />
+                <p className="text-sm text-muted-foreground">
+                  {selectedHere > 0
+                    ? `${selectedHere} of ${selectable.length} selected`
+                    : `${rows.length} ${rows.length === 1 ? 'finding' : 'findings'}`}
+                  <span className="hidden sm:inline"> · shift-click selects a range</span>
+                </p>
+              </div>
+            ) : null}
+            <GroupedFindings
+              findings={rows}
+              resourceById={resourceById}
+              selection={selection}
+              onFix={setFixing}
+            />
+          </>
+        )}
+      </QueryBoundary>
+      {showWaiting ? (
+        <WaitingSection
+          count={waitingRows.length}
+          open={waitingIsOpen}
+          onOpenChange={setWaitingOpen}
+        >
           <GroupedFindings
-            findings={rows}
+            findings={waitingRows}
             resourceById={resourceById}
             selection={selection}
             onFix={setFixing}
           />
-        )}
-      </QueryBoundary>
+        </WaitingSection>
+      ) : null}
       {selection.rows.length > 0 ? (
-        <div className="sticky bottom-4 z-10 mx-auto flex w-full max-w-xl items-center gap-3 rounded-xl border bg-popover px-4 py-2.5 shadow-lg">
-          <span className="flex-1 text-sm">
-            <span className="font-medium tabular-nums">{selection.rows.length}</span> selected
-          </span>
-          <Button small variant="ghost" onClick={selection.clear}>
-            Clear
-          </Button>
-          <Button small variant="primary" onClick={() => setFixing(selection.rows)}>
-            Fix selected
-          </Button>
-        </div>
+        <BulkBar
+          selected={selection.rows}
+          fixable={selection.rows.filter(selection.isFixable)}
+          onFix={setFixing}
+          onClear={selection.clear}
+        />
       ) : null}
       {fixing ? (
         <FixDialog
