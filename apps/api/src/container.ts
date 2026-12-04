@@ -17,8 +17,14 @@ import { LlmService } from './modules/llm/llm.service';
 import { AppriseClient, type NotificationTransport } from './modules/notifications/apprise.client';
 import { NotificationService } from './modules/notifications/notifications.service';
 import { DockerSandboxRuntime } from './modules/sandbox/docker.runtime';
+import type { DockerTestRunner } from './modules/sandbox/docker-test';
+import { DockerodeTestRunner } from './modules/sandbox/docker-test.runner';
 import type { SandboxRuntime } from './modules/sandbox/sandbox.runtime';
 import { SettingsService } from './modules/settings/settings.service';
+import { ExternalSkillsRepo } from './modules/skills/external-skills.repo';
+import { ExternalSkillsService } from './modules/skills/external-skills.service';
+import { GithubSkillFetcher, type SkillFetcher } from './modules/skills/skill-fetcher';
+import { SkillsService } from './modules/skills/skills.service';
 import { SetupService } from './modules/setup/setup.service';
 import { SourceRegistry, type SourceFactory } from './modules/sources/registry';
 import { SourcesService } from './modules/sources/sources.service';
@@ -46,6 +52,10 @@ export interface ContainerDeps {
   advisoryLookup?: AdvisoryLookup;
   sourceFactories?: Partial<Record<SourceType, SourceFactory>>;
   runtime?: SandboxRuntime;
+  /** Overrides the Docker test runner; pass `null` to disable Docker testing. */
+  dockerTest?: DockerTestRunner | null;
+  /** Overrides the GitHub reader for external skills (tests). */
+  skillFetcher?: SkillFetcher;
   git?: GitClient;
 }
 
@@ -72,6 +82,8 @@ export interface Container {
   scheduler: CheckScheduler;
   runtime: SandboxRuntime;
   runs: RunsRepo;
+  skills: SkillsService;
+  externalSkills: ExternalSkillsService;
   fixes: FixService;
   autofix: AutofixService;
   dashboard: DashboardService;
@@ -120,7 +132,24 @@ export function createContainer(deps: ContainerDeps): Container {
       host: config.env.DOCKER_PROXY_HOST,
       port: config.env.DOCKER_PROXY_PORT,
     });
+  const dockerTest =
+    deps.dockerTest === null
+      ? undefined
+      : (deps.dockerTest ??
+        new DockerodeTestRunner(
+          { host: config.env.DOCKER_PROXY_HOST, port: config.env.DOCKER_PROXY_PORT },
+          { probeImage: config.env.SANDBOX_IMAGE },
+        ));
   const runs = new RunsRepo(db, clock);
+  const externalSkills = new ExternalSkillsService(
+    new ExternalSkillsRepo(db),
+    deps.skillFetcher ?? new GithubSkillFetcher(config.env.GITHUB_API_URL, fetchFn),
+    notifications,
+    clock,
+    logger,
+    config.env.GITHUB_WEB_URL,
+  );
+  const skills = new SkillsService(externalSkills);
   const fixes = new FixService({
     config,
     clock,
@@ -136,6 +165,9 @@ export function createContainer(deps: ContainerDeps): Container {
     resources,
     runs,
     dataDir: path.resolve(config.env.DATA_DIR),
+    skills,
+    deployment: sources,
+    ...(dockerTest ? { dockerTest } : {}),
   });
   const autofix = new AutofixService(
     clock,
@@ -176,6 +208,8 @@ export function createContainer(deps: ContainerDeps): Container {
     scheduler: new CheckScheduler(clock, sources, settings, queue, logger),
     runtime,
     runs,
+    skills,
+    externalSkills,
     fixes,
     autofix,
     dashboard: new DashboardService(

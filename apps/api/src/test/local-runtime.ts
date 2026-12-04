@@ -41,7 +41,11 @@ export class LocalSandboxRuntime implements SandboxRuntime {
   async exec(name: string, command: string[], options: ExecOptions): Promise<ExecResult> {
     const cwd = this.hostPath(name, options.cwd ?? '/workspace');
     const workspace = this.hostPath(name, '/workspace');
-    const toHost = (value: string): string => value.replace(/\/workspace(?![\w-])/g, workspace);
+    const context = this.hostPath(name, '/openfix/context');
+    const toHost = (value: string): string =>
+      value
+        .replace(/\/workspace(?![\w-])/g, workspace)
+        .replace(/\/openfix\/context(?![\w-])/g, context);
     const toSandbox = (value: string): string => value.split(workspace).join('/workspace');
     return new Promise((resolve) => {
       const child = spawn(toHost(command[0] as string), command.slice(1).map(toHost), {
@@ -107,6 +111,13 @@ export class LocalSandboxRuntime implements SandboxRuntime {
       if (Buffer.isBuffer(archive)) tar.stdin.end(archive);
       else archive.pipe(tar.stdin);
     });
+  }
+
+  async readArchive(name: string, directory: string): Promise<Readable> {
+    const tar = spawn('tar', ['-c', '-C', this.hostPath(name, directory), '.'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return tar.stdout;
   }
 
   async readFile(name: string, filePath: string, maxBytes: number): Promise<Buffer | null> {

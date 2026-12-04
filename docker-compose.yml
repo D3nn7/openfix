@@ -95,6 +95,7 @@ services:
     image: tecnativa/docker-socket-proxy:0.3.0
     restart: unless-stopped
     environment:
+      BUILD: 1
       CONTAINERS: 1
       EXEC: 1
       IMAGES: 1

@@ -3,12 +3,18 @@ import { mapLimit } from '../../../platform/async';
 import type {
   CheckScope,
   ConnectionInfo,
+  DeploymentContext,
   DiscoveredResource,
   IssueSource,
   RawFinding,
   SourceSnapshot,
 } from '../source';
-import type { CoolifyApplication, CoolifyClient, VulnerabilityOwnerKind } from './coolify.client';
+import type {
+  CoolifyApplication,
+  CoolifyApplicationDetail,
+  CoolifyClient,
+  VulnerabilityOwnerKind,
+} from './coolify.client';
 import { describeCoolifyError } from './coolify.client';
 import {
   mapDeploymentFinding,
@@ -39,6 +45,48 @@ export class CoolifySource implements IssueSource {
 
   collect(scope: CheckScope): Promise<SourceSnapshot> {
     return scope === 'health' ? this.collectHealth() : this.collectSecurity();
+  }
+
+  async describeDeployment(externalId: string): Promise<DeploymentContext | null> {
+    const notes: string[] = [];
+    let application: CoolifyApplicationDetail;
+    try {
+      application = await this.client.application(externalId);
+    } catch (error) {
+      notes.push(`Application configuration unavailable: ${describeCoolifyError(error)}`);
+      return {
+        platform: 'Coolify',
+        application: externalId,
+        facts: [],
+        environmentVariables: [],
+        lastDeployment: null,
+        notes,
+      };
+    }
+    const environmentVariables = await this.client
+      .applicationEnvNames(externalId)
+      .catch((error) => {
+        notes.push(`Environment variable names unavailable: ${describeCoolifyError(error)}`);
+        return [];
+      });
+    const deployment = await this.client.latestDeployment(externalId).catch((error) => {
+      notes.push(`Latest deployment unavailable: ${describeCoolifyError(error)}`);
+      return null;
+    });
+    return {
+      platform: 'Coolify',
+      application: application.name ?? externalId,
+      facts: applicationFacts(application),
+      environmentVariables,
+      lastDeployment: deployment
+        ? {
+            status: deployment.status,
+            commit: deployment.commit ?? null,
+            at: deployment.updated_at ?? deployment.created_at ?? null,
+          }
+        : null,
+      notes,
+    };
   }
 
   private async collectHealth(): Promise<SourceSnapshot> {
@@ -119,6 +167,48 @@ export class CoolifySource implements IssueSource {
       warnings,
     };
   }
+}
+
+const FACT_LABELS: Array<[keyof CoolifyApplicationDetail, string]> = [
+  ['build_pack', 'Build pack'],
+  ['git_repository', 'Repository'],
+  ['git_branch', 'Branch'],
+  ['base_directory', 'Base directory'],
+  ['publish_directory', 'Publish directory'],
+  ['dockerfile_location', 'Dockerfile location'],
+  ['docker_compose_location', 'Compose file location'],
+  ['ports_exposes', 'Exposed ports'],
+  ['ports_mappings', 'Port mappings'],
+  ['install_command', 'Install command'],
+  ['build_command', 'Build command'],
+  ['start_command', 'Start command'],
+  ['fqdn', 'Domains'],
+  ['health_check_enabled', 'Health check enabled'],
+  ['health_check_method', 'Health check method'],
+  ['health_check_path', 'Health check path'],
+  ['health_check_port', 'Health check port'],
+  ['health_check_return_code', 'Health check expected status'],
+  ['health_check_interval', 'Health check interval (s)'],
+  ['health_check_timeout', 'Health check timeout (s)'],
+  ['health_check_retries', 'Health check retries'],
+  ['health_check_start_period', 'Health check start period (s)'],
+  ['limits_memory', 'Memory limit'],
+  ['limits_cpus', 'CPU limit'],
+];
+
+const MAX_FACT_CHARS = 300;
+
+export function applicationFacts(
+  application: CoolifyApplicationDetail,
+): Array<{ label: string; value: string }> {
+  const facts: Array<{ label: string; value: string }> = [];
+  for (const [key, label] of FACT_LABELS) {
+    const value = application[key];
+    if (value === null || value === undefined || value === '') continue;
+    const text = String(value).replace(/\s+/g, ' ').trim();
+    if (text) facts.push({ label, value: text.slice(0, MAX_FACT_CHARS) });
+  }
+  return facts;
 }
 
 function isOwnerKind(value: string): value is VulnerabilityOwnerKind {

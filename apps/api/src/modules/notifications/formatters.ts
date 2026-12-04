@@ -25,7 +25,9 @@ export type NotificationPayload =
   | { event: 'fix.needs_input'; run: RunBrief; question: string }
   | { event: 'fix.pr_created'; run: RunBrief }
   | { event: 'fix.failed'; run: RunBrief; error: string }
-  | { event: 'fix.limit_reached'; limit: number };
+  | { event: 'fix.limit_reached'; limit: number }
+  | { event: 'skill.update_available'; skill: string; repo: string }
+  | { event: 'skill.updated'; skill: string; repo: string };
 
 export interface FormattedNotification {
   title: string;
@@ -125,6 +127,18 @@ export function formatNotification(
         title: 'OpenFix: daily auto-fix limit reached',
         body: `${plural(payload.limit, 'run')} per day. Remaining findings wait until tomorrow or can be started manually.\n\n${link('/findings')}`,
         type: 'warning',
+      };
+    case 'skill.update_available':
+      return {
+        title: `OpenFix: update available for skill ${payload.skill}`,
+        body: `Source: ${payload.repo}\nReview the changes before they are used by the agents.\n\n${link('/settings/skills')}`,
+        type: 'info',
+      };
+    case 'skill.updated':
+      return {
+        title: `OpenFix: skill ${payload.skill} updated`,
+        body: `Source: ${payload.repo}\nApplied automatically.\n\n${link('/settings/skills')}`,
+        type: 'info',
       };
   }
 }

@@ -36,10 +36,23 @@ export interface ConnectionInfo {
   resourceCount: number | null;
 }
 
+/** How one resource is configured and deployed. Names and settings only, never secret values. */
+export interface DeploymentContext {
+  platform: string;
+  application: string;
+  facts: Array<{ label: string; value: string }>;
+  environmentVariables: Array<{ name: string; buildTime: boolean }>;
+  lastDeployment: { status: string; commit: string | null; at: string | null } | null;
+  /** Things that could not be read (permissions, older platform version). */
+  notes: string[];
+}
+
 export interface IssueSource {
   readonly type: SourceType;
   testConnection(): Promise<ConnectionInfo>;
   collect(scope: CheckScope): Promise<SourceSnapshot>;
+  /** Optional: describe how a resource is deployed, so fixes can take the deployment into account. */
+  describeDeployment?(externalId: string): Promise<DeploymentContext | null>;
 }
 
 export interface SourceCredentials {

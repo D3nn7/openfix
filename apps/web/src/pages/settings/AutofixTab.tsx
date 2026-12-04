@@ -108,6 +108,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
   const { fix } = useSettingsActions();
   const toast = useToast();
   const [createPr, setCreatePr] = useState(initial.createPr);
+  const [dockerTesting, setDockerTesting] = useState(initial.dockerTesting);
   const [text, setText] = useState({
     branchPrefix: initial.branchPrefix,
     sandboxTtlMinutes: String(initial.sandboxTtlMinutes),
@@ -117,7 +118,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
     sandboxCpus: String(initial.sandboxCpus),
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const { dirty, commit } = useDirty({ createPr, text });
+  const { dirty, commit } = useDirty({ createPr, dockerTesting, text });
   const set = (key: keyof typeof text) => (event: { target: { value: string } }) =>
     setText((current) => ({ ...current, [key]: event.target.value }));
 
@@ -128,6 +129,7 @@ function FixForm({ initial }: { initial: FixSettings }) {
         event.preventDefault();
         const checked = validate(fixSchema, {
           createPr,
+          dockerTesting,
           branchPrefix: text.branchPrefix,
           sandboxTtlMinutes: Number(text.sandboxTtlMinutes),
           maxSteps: Number(text.maxSteps),
@@ -155,6 +157,15 @@ function FixForm({ initial }: { initial: FixSettings }) {
           Finished runs wait for your approval before anything is pushed.
         </p>
       )}
+      <Toggle
+        checked={dockerTesting}
+        onChange={setDockerTesting}
+        label="Test container images with Docker"
+      />
+      <p className="text-sm text-muted-foreground">
+        The worker builds and starts the image on an isolated network with fixed limits, no mounts
+        and no secrets. Needs the Docker proxy to allow builds (BUILD=1, set in the compose files).
+      </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Branch prefix" error={errors['branchPrefix']}>
           <Input value={text.branchPrefix} onChange={set('branchPrefix')} />

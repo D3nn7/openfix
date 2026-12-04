@@ -4,9 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_FIX } from '@openfix/shared';
 import { resources } from '../../platform/db/schema';
 import { createTestApp, type TestApp } from '../../test/app';
 import { FIXTURE_REPO, seedVulnerability } from '../../test/fixtures';
+import { FakeDockerTestRunner } from '../../test/fake-docker-test';
 import { LocalSandboxRuntime } from '../../test/local-runtime';
 import type { LlmClient, LlmRequest, LlmResponse } from '../llm/types';
 import { CliGitClient } from './git.client';
@@ -67,10 +69,12 @@ describe('fix pipeline', () => {
   let remote: string;
   let ctx: TestApp;
   let runtime: LocalSandboxRuntime;
+  let docker: FakeDockerTestRunner;
   let findingId: string;
   let resourceId: string;
   let llm: ScriptedLlm;
   let prRequests: Array<{ head: string; base: string; title: string }>;
+  let prBodies: string[];
   let notifications: string[];
   let clockOffsetMs = 0;
 
@@ -92,13 +96,16 @@ describe('fix pipeline', () => {
 
   beforeEach(async () => {
     runtime = new LocalSandboxRuntime();
+    docker = new FakeDockerTestRunner();
     notifications = [];
     prRequests = [];
+    prBodies = [];
     clockOffsetMs = 0;
     ctx = await createTestApp({
       env: { DATA_DIR: path.join(root, `data-${crypto.randomUUID()}`) },
       deps: {
         runtime,
+        dockerTest: docker,
         git: new CliGitClient(['file:']),
         clock: () => new Date(Date.now() + clockOffsetMs),
       },
@@ -115,6 +122,7 @@ describe('fix pipeline', () => {
     vi.spyOn(container.github, 'cloneUrl').mockReturnValue(`file://${remote}`);
     vi.spyOn(container.github, 'openPullRequest').mockImplementation(async (_repo, input) => {
       prRequests.push({ head: input.head, base: input.base, title: input.title });
+      prBodies.push(input.body);
       return { url: 'https://github.com/acme/shop/pull/7', number: 7, created: true };
     });
     vi.spyOn(container.github, 'comment').mockResolvedValue(undefined);
@@ -230,6 +238,117 @@ describe('fix pipeline', () => {
       author: 'coordinator',
       agent: 'worker',
     });
+  });
+
+  it('gives the crew the workflow skills and the deployment context and reports readiness in the PR', async () => {
+    await ctx.container.settings.setFix({ ...DEFAULT_FIX, dockerTesting: false });
+    vi.spyOn(ctx.container.sources, 'describe').mockResolvedValue({
+      platform: 'Coolify',
+      application: 'shop',
+      facts: [{ label: 'Build pack', value: 'dockerfile' }],
+      environmentVariables: [{ name: 'DATABASE_URL', buildTime: false }],
+      lastDeployment: { status: 'failed', commit: 'abc1234', at: null },
+      notes: [],
+    });
+    llm = new ScriptedLlm([
+      delegateStep(),
+      writeStep('package.json', '{"dependencies":{"lodash":"4.17.21"}}\n'),
+      reportStep(),
+      toolStep('f1', 'finish', {
+        success: true,
+        summary: 'Bumped lodash',
+        readiness: [
+          { check: 'Runs as non-root user', status: 'pass', note: 'USER node' },
+          { check: 'Has .dockerignore', status: 'recommended', note: 'Add one' },
+        ],
+      }),
+    ]);
+    vi.spyOn(ctx.container.llm, 'resolve').mockImplementation(async () => ({
+      client: llm,
+      config: {
+        provider: 'openai',
+        baseUrl: 'https://llm.example/v1',
+        model: 'test-model',
+        maxTokens: 1000,
+        temperature: 0,
+        apiKey: 'sk-test',
+      },
+    }));
+
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+    const [coordinatorStart, workerStart] = llm.requests;
+    for (const request of [coordinatorStart, workerStart]) {
+      expect(request?.system).toContain('- openfix-fix-workflow:');
+      expect(request?.system).toContain('- openfix-production-readiness:');
+      expect(request?.system).not.toContain('openfix-docker-verification');
+      expect(request?.tools.map((tool) => tool.name)).toContain('read_skill');
+    }
+    expect(coordinatorStart?.system).toContain(
+      'Work in the phases of the skill openfix-fix-workflow',
+    );
+    const task = coordinatorStart?.messages[0];
+    expect(task?.role === 'user' && task.text).toContain('/openfix/context/deployment.md');
+
+    const name = runtime.created[0]?.name as string;
+    const context = await runtime.readFile(name, '/openfix/context/deployment.md', 10_000);
+    expect(context?.toString('utf8')).toContain('- `DATABASE_URL`');
+
+    expect(prBodies[0]).toContain('## Production readiness');
+    expect(prBodies[0]).toContain('| Runs as non-root user | Pass | USER node |');
+    expect(prBodies[0]).toContain('- **Has .dockerignore**: Add one');
+    const events = (await ctx.container.fixes.events(run.id, 0)).map((record) => record.event);
+    expect(events.some((event) => event.type === 'readiness')).toBe(true);
+  });
+
+  it('continues without deployment context when the source cannot provide it', async () => {
+    vi.spyOn(ctx.container.sources, 'describe').mockRejectedValue(new Error('Coolify is down'));
+    const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+    const events = (await ctx.container.fixes.events(run.id, 0)).map((record) => record.event);
+    expect(events).toContainEqual({
+      type: 'note',
+      text: 'Deployment context unavailable: Coolify is down',
+    });
+    const task = llm.requests[0]?.messages[0];
+    expect(task?.role === 'user' && task.text).not.toContain('/openfix/context/deployment.md');
+  });
+
+  it('lets the worker test images with Docker, only when the setting is on', async () => {
+    const workerTools = (): string[] =>
+      llm.requests
+        .find((request) => request.system.includes('Your role: worker'))
+        ?.tools.map((tool) => tool.name) ?? [];
+    const coordinatorTools = (): string[] => llm.requests[0]?.tools.map((tool) => tool.name) ?? [];
+
+    const first = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect(workerTools()).toEqual(expect.arrayContaining(['docker_build', 'docker_run']));
+    expect(coordinatorTools()).not.toContain('docker_build');
+    expect(llm.requests[0]?.system).toContain('- openfix-docker-verification:');
+    expect((await ctx.container.fixes.get(first.id)).status).toBe('completed');
+
+    await ctx.container.fixes.cancel(first.id);
+    await ctx.container.settings.setFix({ ...DEFAULT_FIX, dockerTesting: false });
+    llm = new ScriptedLlm(crewFix());
+    vi.spyOn(ctx.container.llm, 'resolve').mockImplementation(async () => ({
+      client: llm,
+      config: {
+        provider: 'openai',
+        baseUrl: 'https://llm.example/v1',
+        model: 'test-model',
+        maxTokens: 1000,
+        temperature: 0,
+        apiKey: 'sk-test',
+      },
+    }));
+    await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+    await runJobs();
+    expect(workerTools()).not.toContain('docker_build');
+    expect(llm.requests[0]?.system).not.toContain('openfix-docker-verification');
   });
 
   it('waits for the operator when the coordinator asks, notifies once and resumes on reply', async () => {
@@ -475,11 +594,14 @@ describe('fix pipeline', () => {
       labels: { 'openfix.managed': 'true' },
     });
     expect(await ctx.container.fixes.reconcileOrphans()).toBe(1);
+    expect(docker.reconciled.at(-1)).toEqual(new Set([run.id]));
     expect(await runtime.state(sandbox)).toBe('running');
     expect(await ctx.container.fixes.expireSandboxes()).toBe(0);
+    expect(docker.cleaned).toEqual([]);
 
     clockOffsetMs = 2 * 3600 * 1000;
     expect(await ctx.container.fixes.expireSandboxes()).toBe(1);
+    expect(docker.cleaned).toEqual([run.id]);
     expect((await ctx.container.runs.get(run.id)).sandboxState).toBe('destroyed');
     expect(await runtime.state(sandbox)).toBe('missing');
     await expect(

@@ -1,8 +1,10 @@
 import type { RunEvent } from '@openfix/shared';
 import type { LlmClient } from '../llm/types';
 import type { SandboxRuntime } from '../sandbox/sandbox.runtime';
+import type { SkillReader } from '../skills/skill';
 import { runAgent, type AgentOutcome } from './agent-loop';
 import { eventsToMessages } from './conversation';
+import type { DockerTesting } from './docker-tools';
 import { createCoordinatorTools, createWorkerTools } from './tools';
 
 export const COORDINATOR_AUTHOR = 'coordinator';
@@ -13,6 +15,10 @@ export interface CrewDeps {
   sandbox: string;
   baseSha: string;
   commandTimeoutSeconds: number;
+  /** Skill catalog for this turn; without it the agents get no `read_skill` tool. */
+  skills?: SkillReader | undefined;
+  /** Docker build/run for the worker; without it the worker has no Docker tools. */
+  docker?: DockerTesting | undefined;
   emit(event: RunEvent): Promise<void>;
   /** Loads every event of the run, used to rebuild the worker's memory for each delegation. */
   loadEvents(): Promise<RunEvent[]>;
@@ -90,6 +96,8 @@ export async function runCrew(deps: CrewDeps, config: CrewConfig): Promise<CrewO
           runtime: deps.runtime,
           sandbox: deps.sandbox,
           commandTimeoutSeconds: deps.commandTimeoutSeconds,
+          skills: deps.skills,
+          docker: deps.docker,
         }),
         emit: deps.emit,
         pullUserMessages: async () => [],
@@ -117,6 +125,7 @@ export async function runCrew(deps: CrewDeps, config: CrewConfig): Promise<CrewO
         runtime: deps.runtime,
         sandbox: deps.sandbox,
         baseSha: deps.baseSha,
+        skills: deps.skills,
         delegate,
       }),
       emit: deps.emit,

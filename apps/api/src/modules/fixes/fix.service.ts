@@ -7,6 +7,7 @@ import {
   PLATFORM_AUTHORS,
   SEVERITIES,
   isRunActive,
+  latestReadiness,
   type BulkRunInput,
   type BulkRunResult,
   type CreateRunInput,
@@ -34,10 +35,19 @@ import type { GithubPort } from '../github/github.service';
 import type { LlmService } from '../llm/llm.service';
 import type { NotificationEmitter } from '../notifications/notifications.service';
 import type { RunBrief } from '../notifications/formatters';
+import type { DockerTestRunner } from '../sandbox/docker-test';
 import { WORKSPACE, type SandboxRuntime } from '../sandbox/sandbox.runtime';
+import { describeCatalog } from '../skills/skill';
+import type { SkillsService } from '../skills/skills.service';
 import type { SettingsService } from '../settings/settings.service';
 import { runCrew, type CrewOutcome } from './crew';
 import { OPENFIX_AUTHOR } from './conversation';
+import {
+  contextArchive,
+  renderDeploymentContext,
+  type DeploymentContextProvider,
+} from './deployment-context';
+import { createDockerTesting } from './docker-tools';
 import type { GitClient } from './git.client';
 import {
   buildPullRequestBody,
@@ -74,6 +84,12 @@ export interface FixDeps {
   resources: ResourcesService;
   runs: RunsRepo;
   dataDir: string;
+  /** Skill catalog for the agents; without it runs work without skills. */
+  skills?: Pick<SkillsService, 'forRun'>;
+  /** Tells how an application is deployed; without it runs work from the repository alone. */
+  deployment?: DeploymentContextProvider;
+  /** Builds and runs images for testing; without it runs cannot test containers. */
+  dockerTest?: DockerTestRunner;
 }
 
 const EXTRA_AWAITING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -88,6 +104,8 @@ const RESUMABLE_STATUSES: readonly RunStatus[] = [
 const MAX_PATCH_BYTES = 5 * 1024 * 1024;
 const SANDBOX_FILE_LIMIT = 512 * 1024;
 const MAX_CONTEXT_CHARS = 400_000;
+
+export { latestReadiness };
 
 export class FixService {
   constructor(private readonly deps: FixDeps) {}
@@ -386,6 +404,14 @@ export class FixService {
       await this.deps.runtime.remove(name);
       removed += 1;
     }
+    if (this.deps.dockerTest) {
+      const active = new Set((await this.deps.runs.runsWithActiveSandbox()).map((run) => run.id));
+      try {
+        removed += await this.deps.dockerTest.reconcile(active);
+      } catch (error) {
+        this.deps.logger.warn({ err: error }, 'could not reconcile Docker test resources');
+      }
+    }
     return removed;
   }
 
@@ -415,6 +441,7 @@ export class FixService {
     let { events, lastId } = await runs.allEvents(run.id);
     if (!events.some((event) => event.type === 'user' && event.author === OPENFIX_AUTHOR)) {
       const sourceName = findings[0]?.sourceName ?? 'unknown';
+      const hasDeploymentContext = await this.writeDeploymentContext(run, resource);
       const prompt = buildTaskPrompt({
         resourceName: resource.name,
         resourceKind: resource.kind,
@@ -424,6 +451,7 @@ export class FixService {
         baseSha,
         findings,
         instructions: run.instructions,
+        hasDeploymentContext,
       });
       const event: RunEvent = { type: 'user', text: prompt, author: OPENFIX_AUTHOR };
       lastId = await runs.appendEvent(run.id, event);
@@ -442,6 +470,10 @@ export class FixService {
       commandTimeoutSeconds: fixSettings.commandTimeoutSeconds,
     });
     const systemPrompt = await settings.getSystemPrompt();
+    const dockerRunner = fixSettings.dockerTesting ? this.deps.dockerTest : undefined;
+    const skills = await this.deps.skills?.forRun({ docker: dockerRunner !== undefined });
+    const catalog = skills ? describeCatalog(await skills.catalog()) : '';
+    const skillBlock = catalog ? `\n\n${catalog}` : '';
 
     const crew = await runCrew(
       {
@@ -456,6 +488,16 @@ export class FixService {
             await runs.addUsage(run.id, event.inputTokens, event.outputTokens);
         },
         loadEvents: async () => (await runs.allEvents(run.id)).events,
+        skills,
+        docker: dockerRunner
+          ? createDockerTesting({
+              runId: run.id,
+              sandbox: run.sandboxName as string,
+              runtime: this.deps.runtime,
+              runner: dockerRunner,
+              buildTimeoutSeconds: Math.max(120, fixSettings.commandTimeoutSeconds),
+            })
+          : undefined,
         pullOperatorMessages: async () => {
           const messages = await runs.humanMessagesAfter(run.id, cursor);
           for (const message of messages) cursor = Math.max(cursor, message.id);
@@ -466,8 +508,8 @@ export class FixService {
         isCancelled: async () => (await runs.get(run.id)).cancelRequested,
       },
       {
-        coordinatorSystem: `${systemPrompt}\n\n${rules}\n\n${coordinatorRules({ interactive })}`,
-        workerSystem: `${systemPrompt}\n\n${rules}\n\n${workerRules()}`,
+        coordinatorSystem: `${systemPrompt}\n\n${rules}\n\n${coordinatorRules({ interactive })}${skillBlock}`,
+        workerSystem: `${systemPrompt}\n\n${rules}\n\n${workerRules()}${skillBlock}`,
         coordinatorHistory: events,
         maxSteps: fixSettings.maxSteps,
         maxTokens: llmConfig.maxTokens,
@@ -477,6 +519,32 @@ export class FixService {
       },
     );
     await this.afterAgent(run.id, crew, fixSettings, resumeFrom);
+  }
+
+  /** Puts what the deployment platform knows about the application into the sandbox. */
+  private async writeDeploymentContext(
+    run: RunRow,
+    resource: { sourceId: string; externalId: string },
+  ): Promise<boolean> {
+    const { deployment, runtime, runs } = this.deps;
+    if (!deployment || !run.sandboxName) return false;
+    try {
+      const context = await deployment.describe(resource);
+      if (!context) return false;
+      const archive = await contextArchive({ 'deployment.md': renderDeploymentContext(context) });
+      await runtime.putArchive(run.sandboxName, '/', archive);
+      await runs.appendEvent(run.id, {
+        type: 'note',
+        text: 'Deployment context written to /openfix/context/deployment.md',
+      });
+      return true;
+    } catch (error) {
+      await runs.appendEvent(run.id, {
+        type: 'note',
+        text: `Deployment context unavailable: ${errorMessage(error)}`,
+      });
+      return false;
+    }
   }
 
   private async afterAgent(
@@ -508,6 +576,9 @@ export class FixService {
         break;
     }
     await this.deps.runs.update(runId, { summary: outcome.summary });
+    if (outcome.readiness && outcome.readiness.length > 0) {
+      await this.deps.runs.appendEvent(runId, { type: 'readiness', items: outcome.readiness });
+    }
     if (!outcome.success) {
       await this.fail(runId, outcome.summary);
       return;
@@ -595,6 +666,7 @@ export class FixService {
         ? `fix: ${firstLine(findings[0].title, 100)}`
         : `fix: resolve ${findings.length} findings in ${resource.name}`;
     const summary = (await deps.runs.get(run.id)).summary ?? 'Automated fix.';
+    const readiness = latestReadiness((await deps.runs.allEvents(run.id)).events);
     const commitSha = await git.commit(dir, {
       message: `${title}\n\n${summary}`,
       authorName: 'OpenFix',
@@ -615,6 +687,7 @@ export class FixService {
           title: finding.title,
         })),
         runUrl: `${deps.config.appOrigin}/runs/${run.id}`,
+        readiness,
       }),
       head: run.workBranch,
       base: run.baseBranch,
@@ -688,6 +761,16 @@ export class FixService {
     return result.stdout;
   }
 
+  /** Test images and networks must not outlive the run; a failure here is logged, never fatal. */
+  private async cleanupDockerTest(runId: string): Promise<void> {
+    if (!this.deps.dockerTest) return;
+    try {
+      await this.deps.dockerTest.cleanup(runId);
+    } catch (error) {
+      this.deps.logger.warn({ runId, err: error }, 'could not remove Docker test resources');
+    }
+  }
+
   private async requireSandbox(id: string): Promise<RunRow> {
     const run = await this.deps.runs.get(id);
     if (run.sandboxState !== 'active' || !run.sandboxName)
@@ -697,6 +780,7 @@ export class FixService {
 
   private async destroy(run: RunRow): Promise<void> {
     if (run.sandboxName) await this.deps.runtime.remove(run.sandboxName);
+    await this.cleanupDockerTest(run.id);
     await this.deps.git.remove(this.workspaceDir(run.id));
     await this.deps.runs.update(run.id, { sandboxState: 'destroyed', sandboxExpiresAt: null });
     await this.deps.runs.appendEvent(run.id, { type: 'note', text: 'Sandbox removed' });

@@ -1,0 +1,23 @@
+CREATE TABLE "external_skills" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"name" text NOT NULL,
+	"description" text NOT NULL,
+	"repo" text NOT NULL,
+	"path" text NOT NULL,
+	"ref" text NOT NULL,
+	"commit_sha" text NOT NULL,
+	"tree_sha" text NOT NULL,
+	"license" text,
+	"body" text NOT NULL,
+	"files" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"enabled" boolean DEFAULT false NOT NULL,
+	"auto_apply" boolean DEFAULT false NOT NULL,
+	"pending" jsonb,
+	"notified_sha" text,
+	"last_checked_at" timestamp with time zone,
+	"last_error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "external_skills_name_unique" UNIQUE("name"),
+	CONSTRAINT "external_skills_repo_path_uq" UNIQUE("repo","path")
+);

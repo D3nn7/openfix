@@ -15,6 +15,13 @@
       "when": 1796364603153,
       "tag": "0001_majestic_vision",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796369976562,
+      "tag": "0002_silent_bucky",
+      "breakpoints": true
     }
   ]
 }

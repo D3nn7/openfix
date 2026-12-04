@@ -43,6 +43,8 @@ export const fixSchema = z.object({
   commandTimeoutSeconds: z.number().int().min(10).max(3600),
   sandboxMemoryMb: z.number().int().min(512).max(65536),
   sandboxCpus: z.number().min(0.5).max(32),
+  /** Let the worker build and start the image on the host Docker (isolated, fixed limits). */
+  dockerTesting: z.boolean().default(true),
 });
 export type FixSettings = z.infer<typeof fixSchema>;
 export const DEFAULT_FIX: FixSettings = {
@@ -53,6 +55,7 @@ export const DEFAULT_FIX: FixSettings = {
   commandTimeoutSeconds: 600,
   sandboxMemoryMb: 4096,
   sandboxCpus: 2,
+  dockerTesting: true,
 };
 
 export const LLM_PROVIDERS = ['anthropic', 'openai'] as const;

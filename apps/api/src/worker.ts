@@ -14,6 +14,8 @@ const MAINTENANCE_MS = 60_000;
 const PULL_REQUEST_MS = 5 * 60_000;
 const AUTOFIX_MS = 5 * 60_000;
 const ORPHAN_MS = 10 * 60_000;
+// Each skill is checked at most once a day; the timer only looks for the ones that are due.
+const SKILL_CHECK_MS = 30 * 60_000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface Worker {
@@ -22,8 +24,19 @@ export interface Worker {
 }
 
 export function createWorker(container: Container): Worker {
-  const { logger, queue, settings, checks, fixes, scheduler, autofix, auth, store, findings } =
-    container;
+  const {
+    logger,
+    queue,
+    settings,
+    checks,
+    fixes,
+    scheduler,
+    autofix,
+    auth,
+    store,
+    findings,
+    externalSkills,
+  } = container;
 
   const runner = new JobRunner({
     queue,
@@ -68,6 +81,7 @@ export function createWorker(container: Container): Worker {
       every(AUTOFIX_MS, 'autofix', () => autofix.evaluate());
       every(ORPHAN_MS, 'orphans', () => fixes.reconcileOrphans());
       every(PULL_REQUEST_MS, 'pull-requests', () => fixes.syncPullRequests());
+      every(SKILL_CHECK_MS, 'skills', () => externalSkills.checkDue());
       logger.info('worker started');
     },
     async stop() {

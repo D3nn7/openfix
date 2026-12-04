@@ -1,5 +1,11 @@
 import {
   advisorySchema,
+  discoverSkillsResultSchema,
+  externalSkillSchema,
+  skillCheckResultSchema,
+  skillContentSchema,
+  skillDiffSchema,
+  skillsOverviewSchema,
   autofixSchema,
   componentStatusSchema,
   bulkFindingResultSchema,
@@ -29,18 +35,22 @@ import {
   sourceSchema,
   sourceTestResultSchema,
   targetSchema,
+  type AddSkillInput,
+  type ApplySkillInput,
   type AutofixSettings,
   type BulkFindingAction,
   type BulkRunInput,
   type CreateRunInput,
   type CreateSourceInput,
   type CreateTargetInput,
+  type DiscoverSkillsInput,
   type FindingQuery,
   type FindingsSettings,
   type FixSettings,
   type LlmInput,
   type PromptSettings,
   type ScheduleSettings,
+  type UpdateSkillInput,
   type UpdateSourceInput,
   type UpdateTargetInput,
 } from '@openfix/shared';
@@ -77,6 +87,10 @@ export const keys = {
   llm: ['settings', 'llm'] as const,
   prompt: ['settings', 'prompt'] as const,
   github: ['github'] as const,
+  skills: ['skills'] as const,
+  skill: (id: string) => ['skills', id] as const,
+  skillDiff: (id: string, sha: string) => ['skills', id, 'diff', sha] as const,
+  builtinSkill: (name: string) => ['skills', 'builtin', name] as const,
 };
 
 type QueryOptions<T> = Omit<UseQueryOptions<T, ApiError, T, QueryKey>, 'queryKey' | 'queryFn'>;
@@ -231,6 +245,39 @@ export const usePrompt = () =>
 export const useGithub = () =>
   useQuery({ queryKey: keys.github, queryFn: () => get('/api/github/status', githubStatusSchema) });
 
+export const useSkills = () =>
+  useQuery({
+    queryKey: keys.skills,
+    queryFn: () => get('/api/skills', skillsOverviewSchema),
+  });
+
+export const useSkillContent = (target: { id: string } | { builtin: string } | null) =>
+  useQuery({
+    queryKey: target
+      ? 'id' in target
+        ? keys.skill(target.id)
+        : keys.builtinSkill(target.builtin)
+      : ['skills', 'none'],
+    queryFn: () =>
+      get(
+        target && 'id' in target
+          ? `/api/skills/${target.id}`
+          : `/api/skills/builtin/${target ? target.builtin : ''}`,
+        skillContentSchema,
+      ),
+    enabled: target !== null,
+    retry: false,
+  });
+
+/** Keyed by the commit, so a newer update never shows the diff of an older one. */
+export const useSkillDiff = (id: string | null, commitSha: string) =>
+  useQuery({
+    queryKey: keys.skillDiff(id ?? '', commitSha),
+    queryFn: () => get(`/api/skills/${id}/diff`, skillDiffSchema),
+    enabled: id !== null,
+    retry: false,
+  });
+
 function useInvalidate() {
   const client = useQueryClient();
   return (...queryKeys: QueryKey[]) =>
@@ -368,6 +415,47 @@ export function useRunActions() {
       mutationFn: (input: { id: string; text: string }) =>
         post(`/api/runs/${input.id}/messages`, okSchema, { text: input.text }),
       onSuccess: (_result, input) => refresh(input.id),
+    }),
+  };
+}
+
+export function useSkillActions() {
+  const invalidate = useInvalidate();
+  const refresh = () => invalidate(keys.skills);
+  return {
+    discover: useMutation({
+      mutationFn: (input: DiscoverSkillsInput) =>
+        post('/api/skills/discover', discoverSkillsResultSchema, input),
+    }),
+    add: useMutation({
+      mutationFn: (input: AddSkillInput) => post('/api/skills', externalSkillSchema, input),
+      onSuccess: refresh,
+    }),
+    update: useMutation({
+      mutationFn: (input: { id: string; patch: UpdateSkillInput }) =>
+        patch(`/api/skills/${input.id}`, externalSkillSchema, input.patch),
+      onSuccess: refresh,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => del(`/api/skills/${id}`, okSchema),
+      onSuccess: refresh,
+    }),
+    apply: useMutation({
+      mutationFn: (input: { id: string } & ApplySkillInput) =>
+        post(`/api/skills/${input.id}/apply`, externalSkillSchema, { commitSha: input.commitSha }),
+      onSuccess: refresh,
+    }),
+    dismiss: useMutation({
+      mutationFn: (id: string) => post(`/api/skills/${id}/dismiss`, externalSkillSchema),
+      onSuccess: refresh,
+    }),
+    check: useMutation({
+      mutationFn: (id: string) => post(`/api/skills/${id}/check`, externalSkillSchema),
+      onSuccess: refresh,
+    }),
+    checkAll: useMutation({
+      mutationFn: () => post('/api/skills/check', skillCheckResultSchema),
+      onSuccess: refresh,
     }),
   };
 }

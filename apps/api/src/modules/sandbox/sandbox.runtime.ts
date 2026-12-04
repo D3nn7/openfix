@@ -33,6 +33,8 @@ export interface SandboxRuntime {
   create(spec: SandboxSpec): Promise<void>;
   exec(name: string, command: string[], options: ExecOptions): Promise<ExecResult>;
   putArchive(name: string, destination: string, archive: Readable | Buffer): Promise<void>;
+  /** Streams the contents of a directory as a tar archive (entries relative to the directory). */
+  readArchive(name: string, directory: string): Promise<Readable>;
   readFile(name: string, path: string, maxBytes: number): Promise<Buffer | null>;
   writeFile(name: string, path: string, content: Buffer, mode?: number): Promise<void>;
   state(name: string): Promise<SandboxState>;

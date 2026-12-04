@@ -35,7 +35,7 @@ import { RUN_STATUS_LABEL } from '../../lib/format';
 import { chatLockReason } from '../../lib/run';
 import { Markdown, Spinner, useToast } from '../../ui';
 import { ResultCard, hasOutcome } from './ResultCard';
-import type { RunEventRecord } from '@openfix/shared';
+import { latestReadiness, type RunEventRecord } from '@openfix/shared';
 
 const AVATAR = 'size-7 min-w-7 self-start rounded-md text-xs font-semibold';
 const INDENT = 'pl-9';
@@ -273,6 +273,10 @@ export function ChatView({
   onReview: () => void;
 }) {
   const items = useMemo(() => buildChat(records), [records]);
+  const readiness = useMemo(
+    () => latestReadiness(records.map((record) => record.event)),
+    [records],
+  );
   const { message } = useRunActions();
   const toast = useToast();
   const [text, setText] = useState('');
@@ -354,7 +358,7 @@ export function ChatView({
                 {hasOutcome(run) ? (
                   <MessageScrollerItem key="result">
                     <div className={INDENT}>
-                      <ResultCard run={run} onReview={onReview} />
+                      <ResultCard run={run} readiness={readiness} onReview={onReview} />
                     </div>
                   </MessageScrollerItem>
                 ) : null}

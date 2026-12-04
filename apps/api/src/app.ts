@@ -9,6 +9,7 @@ import { fixRoutes } from './modules/fixes/fix.routes';
 import { githubRoutes } from './modules/github/github.routes';
 import { notificationRoutes } from './modules/notifications/notifications.routes';
 import { settingsRoutes } from './modules/settings/settings.routes';
+import { skillRoutes } from './modules/skills/skills.routes';
 import { sourceRoutes } from './modules/sources/sources.routes';
 
 export async function buildApp(container: Container): Promise<FastifyInstance> {
@@ -33,6 +34,7 @@ export async function buildApp(container: Container): Promise<FastifyInstance> {
   await app.register(notificationRoutes, { container });
   await app.register(githubRoutes, { container });
   await app.register(fixRoutes, { container });
+  await app.register(skillRoutes, { container });
   await app.register(dashboardRoutes, { container });
 
   return app;

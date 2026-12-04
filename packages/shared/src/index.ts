@@ -7,5 +7,6 @@ export * from './findings';
 export * from './notifications';
 export * from './runs';
 export * from './settings';
+export * from './skills';
 export * from './severity';
 export * from './sources';

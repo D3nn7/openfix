@@ -153,3 +153,17 @@ describe('markdown', () => {
     ]);
   });
 });
+
+describe('platform notes and readiness in the chat', () => {
+  it('keeps deployment-context notes and the readiness report out of the conversation', () => {
+    const chat = buildChat(
+      records([
+        { type: 'note', text: 'Deployment context written to /openfix/context/deployment.md' },
+        { type: 'note', text: 'Deployment context unavailable: Coolify is not reachable' },
+        { type: 'readiness', items: [{ check: 'Tests', status: 'pass', note: '' }] },
+        { type: 'note', text: 'Something an operator should read' },
+      ]),
+    );
+    expect(chat.map((item) => item.kind)).toEqual(['note']);
+  });
+});

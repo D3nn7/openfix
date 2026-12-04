@@ -7,6 +7,7 @@ import { AiSection } from './settings/AiSection';
 import { AutofixTab } from './settings/AutofixTab';
 import { FindingsSection } from './settings/FindingsSection';
 import { NotificationsSection } from './settings/NotificationsSection';
+import { SkillsSection } from './settings/SkillsSection';
 import { SourcesSection } from './settings/SourcesSection';
 
 const SECTIONS = [
@@ -15,6 +16,7 @@ const SECTIONS = [
   { id: 'github', label: 'GitHub' },
   { id: 'findings', label: 'Findings' },
   { id: 'fixing', label: 'Fixing' },
+  { id: 'skills', label: 'Skills' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'account', label: 'Account' },
 ] as const;
@@ -68,6 +70,7 @@ export function SettingsPage() {
           {tab === 'github' ? <GithubPanel /> : null}
           {tab === 'findings' ? <FindingsSection /> : null}
           {tab === 'fixing' ? <AutofixTab /> : null}
+          {tab === 'skills' ? <SkillsSection /> : null}
           {tab === 'notifications' ? <NotificationsSection /> : null}
           {tab === 'account' ? <AccountTab /> : null}
         </div>

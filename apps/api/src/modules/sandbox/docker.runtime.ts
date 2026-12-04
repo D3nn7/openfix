@@ -144,6 +144,13 @@ export class DockerSandboxRuntime implements SandboxRuntime {
     await this.docker.getContainer(name).putArchive(archive, { path: destination });
   }
 
+  async readArchive(name: string, directory: string): Promise<Readable> {
+    const stream = await this.docker
+      .getContainer(name)
+      .getArchive({ path: `${directory.replace(/\/+$/, '')}/.` });
+    return stream as Readable;
+  }
+
   async readFile(name: string, filePath: string, maxBytes: number): Promise<Buffer | null> {
     const result = await this.exec(
       name,

@@ -13,7 +13,7 @@ import { sources } from '../../platform/db/schema';
 import { errorMessage, notFound } from '../../platform/errors';
 import { describeCoolifyError, normalizeCoolifyBaseUrl } from './coolify/coolify.client';
 import type { SourceRegistry } from './registry';
-import type { IssueSource } from './source';
+import type { DeploymentContext, IssueSource } from './source';
 
 export type SourceRow = typeof sources.$inferSelect;
 
@@ -77,6 +77,15 @@ export class SourcesService {
       baseUrl: row.baseUrl,
       token: this.box.open(row.secret),
     });
+  }
+
+  /** How a resource is deployed, when its source can tell; null for sources that cannot. */
+  async describe(resource: {
+    sourceId: string;
+    externalId: string;
+  }): Promise<DeploymentContext | null> {
+    const source = this.createIssueSource(await this.getRow(resource.sourceId));
+    return (await source.describeDeployment?.(resource.externalId)) ?? null;
   }
 
   async test(input: {

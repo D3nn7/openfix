@@ -26,15 +26,15 @@ Then use it: **Check now** on the overview collects findings, **Fix** on an appl
 
 ## What runs where
 
-| Part                | Address                  | Notes                                                            |
-| ------------------- | ------------------------ | ---------------------------------------------------------------- |
-| UI (Vite)           | `http://localhost:5173`  | Proxies `/api` to the API                                        |
-| API + worker        | `http://localhost:3000`  | `OPENFIX_ROLE=all`, restarts on file changes                     |
-| Postgres 17         | `localhost:5432`         | user, password and database `openfix`                            |
-| Apprise API         | `http://localhost:8000`  | Stateless, nothing is stored                                     |
-| Docker socket proxy | `localhost:2375`         | Only containers, exec, images and networks; bound to `127.0.0.1` |
-| Sandbox image       | `openfix-sandbox:latest` | Built from `docker/sandbox.Dockerfile`                           |
-| App data            | `apps/api/data`          | Encryption key, repository workspaces                            |
+| Part                | Address                  | Notes                                                               |
+| ------------------- | ------------------------ | ------------------------------------------------------------------- |
+| UI (Vite)           | `http://localhost:5173`  | Proxies `/api` to the API                                           |
+| API + worker        | `http://localhost:3000`  | `OPENFIX_ROLE=all`, restarts on file changes                        |
+| Postgres 17         | `localhost:5432`         | user, password and database `openfix`                               |
+| Apprise API         | `http://localhost:8000`  | Stateless, nothing is stored                                        |
+| Docker socket proxy | `localhost:2375`         | Containers, exec, images, networks and builds; bound to `127.0.0.1` |
+| Sandbox image       | `openfix-sandbox:latest` | Built from `docker/sandbox.Dockerfile`                              |
+| App data            | `apps/api/data`          | Encryption key, repository workspaces                               |
 
 All infrastructure ports are bound to `127.0.0.1` only.
 

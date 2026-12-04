@@ -97,6 +97,19 @@ export const postMessageSchema = z.object({
   text: z.string().trim().min(1).max(8000),
 });
 
+/** One line of the production-readiness report the coordinator hands in with `finish`. */
+export const READINESS_STATUSES = ['pass', 'fail', 'skipped', 'recommended'] as const;
+export const readinessStatusSchema = z.enum(READINESS_STATUSES);
+export type ReadinessStatus = z.infer<typeof readinessStatusSchema>;
+
+export const readinessItemSchema = z.object({
+  check: z.string().trim().min(1).max(120),
+  status: readinessStatusSchema,
+  note: z.string().trim().max(400).default(''),
+});
+export type ReadinessItem = z.infer<typeof readinessItemSchema>;
+export const MAX_READINESS_ITEMS = 40;
+
 export const runEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('status'),
@@ -128,6 +141,7 @@ export const runEventSchema = z.discriminatedUnion('type', [
     agent: agentSchema.optional(),
   }),
   z.object({ type: z.literal('note'), text: z.string() }),
+  z.object({ type: z.literal('readiness'), items: z.array(readinessItemSchema) }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({
     type: z.literal('usage'),
@@ -137,6 +151,15 @@ export const runEventSchema = z.discriminatedUnion('type', [
   }),
 ]);
 export type RunEvent = z.infer<typeof runEventSchema>;
+
+/** The readiness report of the most recent finish; later ones replace earlier ones. */
+export function latestReadiness(events: readonly RunEvent[]): ReadinessItem[] {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event?.type === 'readiness') return event.items;
+  }
+  return [];
+}
 
 export const agentOf = (event: RunEvent): AgentName | null => {
   switch (event.type) {

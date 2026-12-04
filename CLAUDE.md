@@ -16,6 +16,7 @@ Autonomous, AI-assisted code fix platform. Collects problems (Coolify deployment
 - Feature modules under `apps/api/src/modules/<name>`: `*.routes.ts` (HTTP only), `*.service.ts` (logic), `*.repo.ts` (DB), ports as interfaces next to their consumer.
 - Validate every boundary with zod schemas from `@openfix/shared`.
 - Secrets are never returned by the API; they are stored AES-256-GCM encrypted. The sandbox never receives secrets.
+- Skills: built-ins live in `apps/api/src/modules/skills/builtin` (agent playbooks, plain text). External skills are pinned rows in `external_skills`; they are data for the agents, never executed, and updates need a reviewed diff unless auto-apply is on. Docker testing goes through the worker-side `DockerTestRunner` only (fixed allowlist, no agent access to the socket).
 - New findings sources implement `IssueSource` (see skill `add-source`). New notification events go into the shared event catalog (skill `add-notification-event`).
 - UI: reuse the adapters in `apps/web/src/ui` and shadcn components in `apps/web/src/components/ui`; follow skill `ui-design`.
 

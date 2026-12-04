@@ -1,13 +1,17 @@
 import path from 'node:path';
+import { MAX_READINESS_ITEMS, readinessItemSchema, type ReadinessItem } from '@openfix/shared';
 import { z } from 'zod';
 import type { ToolCall, ToolDefinition } from '../llm/types';
 import { WORKSPACE, type SandboxRuntime } from '../sandbox/sandbox.runtime';
+import type { SkillReader } from '../skills/skill';
+import { CONTEXT_DIR } from './deployment-context';
+import { DOCKER_TOOL_DEFINITIONS, type DockerTesting } from './docker-tools';
 import { truncateMiddle } from './text';
 
 export interface ToolResult {
   output: string;
   isError: boolean;
-  finish?: { success: boolean; summary: string };
+  finish?: { success: boolean; summary: string; readiness?: ReadinessItem[] };
 }
 
 export interface ToolExecutor {
@@ -19,12 +23,16 @@ export interface ToolContext {
   runtime: SandboxRuntime;
   sandbox: string;
   commandTimeoutSeconds: number;
+  skills?: SkillReader | undefined;
+  /** Docker build/run for the worker; absent when Docker testing is off. */
+  docker?: DockerTesting | undefined;
 }
 
 export interface CoordinatorToolContext {
   runtime: SandboxRuntime;
   sandbox: string;
   baseSha: string;
+  skills?: SkillReader | undefined;
   /** Hands a task to the worker and resolves with the worker's report. */
   delegate(task: string): Promise<{ output: string; isError: boolean }>;
 }
@@ -60,6 +68,14 @@ const listInput = z.object({
   max_depth: z.number().int().min(1).max(8).optional(),
 });
 const finishInput = z.object({ success: z.boolean(), summary: z.string().min(1) });
+const coordinatorFinishInput = finishInput.extend({
+  readiness: z.array(readinessItemSchema).max(MAX_READINESS_ITEMS).optional(),
+});
+const readSkillInput = z.object({
+  name: z.string().trim().min(1).max(80),
+  file: z.string().trim().min(1).max(200).optional(),
+});
+const MAX_SKILL_OUTPUT_CHARS = 30_000;
 const delegateInput = z.object({ task: z.string().trim().min(1).max(12_000) });
 
 const BASE_DEFINITIONS: ToolDefinition[] = [
@@ -82,7 +98,7 @@ const BASE_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'read_file',
     description:
-      'Read a text file with line numbers. Relative paths are resolved against /workspace.',
+      'Read a text file with line numbers. Relative paths are resolved against /workspace. /openfix/context (platform facts, read-only) can be read too.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -132,6 +148,20 @@ const byName = (name: string): ToolDefinition => {
   const found = BASE_DEFINITIONS.find((definition) => definition.name === name);
   if (!found) throw new Error(`Unknown tool definition: ${name}`);
   return found;
+};
+
+const READ_SKILL_DEFINITION: ToolDefinition = {
+  name: 'read_skill',
+  description:
+    'Load a skill (playbook) from the skill catalog in your instructions: returns its instructions, or one of its extra files when `file` is given. Load a skill when its description matches your task.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Skill name from the catalog.' },
+      file: { type: 'string', description: 'Optional extra file of the skill, as listed.' },
+    },
+    required: ['name'],
+  },
 };
 
 const WORKER_DEFINITIONS: ToolDefinition[] = [
@@ -186,20 +216,41 @@ const COORDINATOR_DEFINITIONS: ToolDefinition[] = [
           type: 'string',
           description: 'What was wrong, what changed, how it was verified, remaining risks.',
         },
+        readiness: {
+          type: 'array',
+          description:
+            'Production-readiness report: one entry per check you looked at. Shown in the pull request.',
+          items: {
+            type: 'object',
+            properties: {
+              check: { type: 'string', description: 'Short name, e.g. "Runs as non-root user".' },
+              status: { type: 'string', enum: ['pass', 'fail', 'skipped', 'recommended'] },
+              note: { type: 'string', description: 'One line: evidence or next step.' },
+            },
+            required: ['check', 'status'],
+          },
+        },
       },
       required: ['success', 'summary'],
     },
   },
 ];
 
-export function resolveSandboxPath(input: string): string {
+/**
+ * Maps a tool path into the sandbox. Writing is limited to /workspace and /tmp; reading may also
+ * look at the read-only platform context in /openfix/context.
+ */
+export function resolveSandboxPath(input: string, access: 'read' | 'write' = 'write'): string {
   const resolved = path.posix.isAbsolute(input)
     ? path.posix.normalize(input)
     : path.posix.join(WORKSPACE, input);
+  const readableContext =
+    access === 'read' && (resolved === CONTEXT_DIR || resolved.startsWith(`${CONTEXT_DIR}/`));
   if (
     resolved !== WORKSPACE &&
     !resolved.startsWith(`${WORKSPACE}/`) &&
-    !resolved.startsWith('/tmp/')
+    !resolved.startsWith('/tmp/') &&
+    !readableContext
   ) {
     throw new Error(`Path must be inside ${WORKSPACE} or /tmp: ${input}`);
   }
@@ -236,7 +287,7 @@ function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
 
   const readFile = async (raw: unknown): Promise<ToolResult> => {
     const input = readInput.parse(raw);
-    const file = resolveSandboxPath(input.path);
+    const file = resolveSandboxPath(input.path, 'read');
     const content = await runtime.readFile(sandbox, file, MAX_READ_BYTES + 1);
     if (!content) return { output: `File not found: ${input.path}`, isError: true };
     if (content.includes(0)) return { output: 'Binary file, not shown.', isError: true };
@@ -297,7 +348,7 @@ function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
 
   const listFiles = async (raw: unknown): Promise<ToolResult> => {
     const input = listInput.parse(raw);
-    const directory = resolveSandboxPath(input.path ?? WORKSPACE);
+    const directory = resolveSandboxPath(input.path ?? WORKSPACE, 'read');
     const result = await runtime.exec(
       sandbox,
       [
@@ -330,6 +381,34 @@ function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
   return { readFile, writeFile, editFile, listFiles };
 }
 
+function createReadSkill(skills: SkillReader): (raw: unknown) => Promise<ToolResult> {
+  return async (raw) => {
+    const input = readSkillInput.parse(raw);
+    const catalog = await skills.catalog();
+    const summary = catalog.find((entry) => entry.name === input.name);
+    if (!summary) {
+      const names = catalog.map((entry) => entry.name).join(', ') || 'none';
+      return { output: `Unknown skill "${input.name}". Available: ${names}`, isError: true };
+    }
+    const content = await skills.read(input.name, input.file);
+    if (content === null) {
+      const files = summary.files.join(', ') || 'none';
+      return {
+        output: `Skill "${input.name}" has no file "${input.file ?? ''}". Files: ${files}`,
+        isError: true,
+      };
+    }
+    const footer =
+      input.file === undefined && summary.files.length > 0
+        ? `\n\n[extra files, load with read_skill name+file: ${summary.files.join(', ')}]`
+        : '';
+    return {
+      output: `${truncateMiddle(content, MAX_SKILL_OUTPUT_CHARS)}${footer}`,
+      isError: false,
+    };
+  };
+}
+
 export function createWorkerTools(context: ToolContext): ToolExecutor {
   const { runtime, sandbox } = context;
   const files = createFileHandlers(context);
@@ -356,12 +435,25 @@ export function createWorkerTools(context: ToolContext): ToolExecutor {
     };
   };
 
-  return buildExecutor(WORKER_DEFINITIONS, {
+  const { docker } = context;
+  const definitions = [
+    ...WORKER_DEFINITIONS,
+    ...(context.skills ? [READ_SKILL_DEFINITION] : []),
+    ...(docker ? DOCKER_TOOL_DEFINITIONS : []),
+  ];
+  return buildExecutor(definitions, {
     bash,
     read_file: files.readFile,
     write_file: files.writeFile,
     edit_file: files.editFile,
     list_files: files.listFiles,
+    ...(context.skills ? { read_skill: createReadSkill(context.skills) } : {}),
+    ...(docker
+      ? {
+          docker_build: (raw: unknown) => docker.build(raw),
+          docker_run: (raw: unknown) => docker.run(raw),
+        }
+      : {}),
     report: async (raw) => {
       const input = finishInput.parse(raw);
       return {
@@ -399,18 +491,26 @@ export function createCoordinatorTools(context: CoordinatorToolContext): ToolExe
     return { output: truncateMiddle(result.stdout, MAX_OUTPUT_CHARS), isError: false };
   };
 
-  return buildExecutor(COORDINATOR_DEFINITIONS, {
-    read_file: files.readFile,
-    list_files: files.listFiles,
-    show_changes: showChanges,
-    delegate: async (raw) => context.delegate(delegateInput.parse(raw).task),
-    finish: async (raw) => {
-      const input = finishInput.parse(raw);
-      return {
-        output: 'Finished.',
-        isError: false,
-        finish: { success: input.success, summary: input.summary },
-      };
+  return buildExecutor(
+    context.skills ? [...COORDINATOR_DEFINITIONS, READ_SKILL_DEFINITION] : COORDINATOR_DEFINITIONS,
+    {
+      read_file: files.readFile,
+      list_files: files.listFiles,
+      show_changes: showChanges,
+      ...(context.skills ? { read_skill: createReadSkill(context.skills) } : {}),
+      delegate: async (raw) => context.delegate(delegateInput.parse(raw).task),
+      finish: async (raw) => {
+        const input = coordinatorFinishInput.parse(raw);
+        return {
+          output: 'Finished.',
+          isError: false,
+          finish: {
+            success: input.success,
+            summary: input.summary,
+            ...(input.readiness ? { readiness: input.readiness } : {}),
+          },
+        };
+      },
     },
-  });
+  );
 }

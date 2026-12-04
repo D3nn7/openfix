@@ -88,3 +88,15 @@ describe('validate', () => {
     ]);
   });
 });
+
+describe('readiness events', () => {
+  it('stay out of the activity log', () => {
+    const items = buildActivity([
+      record(1, {
+        type: 'readiness',
+        items: [{ check: 'Docker build', status: 'pass', note: '' }],
+      }),
+    ]);
+    expect(items).toEqual([]);
+  });
+});

@@ -50,7 +50,7 @@ const QUIET_STATUSES = new Set<RunStatus>([
   'merged',
   'closed',
 ]);
-const QUIET_NOTE = /^(Sandbox |Pull request created)/;
+const QUIET_NOTE = /^(Sandbox |Pull request created|Deployment context )/;
 const REPORT_PREFIX = /^Worker report \((success|failed)\):\n?/;
 
 function delegationResult(output: string, isError: boolean): Pick<Delegation, 'state' | 'report'> {
@@ -159,6 +159,8 @@ export function buildChat(records: RunEventRecord[]): ChatItem[] {
         items.push({ kind: 'error', id, message: event.message });
         break;
       case 'usage':
+      case 'readiness':
+        // Shown in the result card, not in the conversation.
         break;
     }
   }

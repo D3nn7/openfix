@@ -60,6 +60,7 @@ export function buildActivity(records: RunEventRecord[]): ActivityItem[] {
         items.push({ kind: 'error', id, message: event.message });
         break;
       case 'usage':
+      case 'readiness':
         break;
     }
   }

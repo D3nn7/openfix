@@ -55,6 +55,18 @@ export const NOTIFICATION_EVENTS = [
     description: 'The daily auto-fix run limit was reached.',
     defaultEnabled: true,
   },
+  {
+    id: 'skill.update_available',
+    label: 'Skill update available',
+    description: 'A newer version of an external skill was found and waits for your review.',
+    defaultEnabled: true,
+  },
+  {
+    id: 'skill.updated',
+    label: 'Skill updated',
+    description: 'An external skill was updated automatically.',
+    defaultEnabled: false,
+  },
 ] as const;
 
 export const NOTIFICATION_EVENT_IDS = NOTIFICATION_EVENTS.map((event) => event.id) as [
@@ -74,6 +86,8 @@ export const notificationEventSchema = z.enum([
   'fix.pr_created',
   'fix.failed',
   'fix.limit_reached',
+  'skill.update_available',
+  'skill.updated',
 ]);
 
 export const DEFAULT_ENABLED_EVENTS: NotificationEvent[] = NOTIFICATION_EVENTS.filter(
