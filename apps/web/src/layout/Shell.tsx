@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { version } from '../../package.json';
-import { useAuthActions, useDashboard, useMe, useRuns } from '../api/hooks';
+import { useAuthActions, useDashboard, useDeveloperMode, useMe, useRuns } from '../api/hooks';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import {
   DropdownMenu,
@@ -100,6 +100,7 @@ function UserMenu() {
 export function Shell() {
   const dashboard = useDashboard();
   const runs = useRuns();
+  const developer = useDeveloperMode();
   const location = useLocation();
   const fullBleed = /^\/runs\/[^/]+$/.test(location.pathname);
 
@@ -125,6 +126,15 @@ export function Shell() {
             <LogoMark />
             <span className="text-lg font-semibold tracking-tight">OpenFix</span>
             <span className="font-mono text-[11px] text-sidebar-foreground/60">v{version}</span>
+            {developer ? (
+              <NavLink
+                to="/settings/developer"
+                title="Developer mode is on"
+                className="rounded-sm border border-brand/50 px-1 font-mono text-[10px] text-brand uppercase outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                dev
+              </NavLink>
+            ) : null}
           </div>
         </SidebarHeader>
         <SidebarContent>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { analysisSchema } from './analysis';
 import { isoDateSchema } from './common';
 import { severitySchema } from './severity';
 
@@ -13,6 +14,26 @@ export type FindingKind = z.infer<typeof findingKindSchema>;
 export const FINDING_STATUSES = ['open', 'muted', 'ignored', 'resolved'] as const;
 export const findingStatusSchema = z.enum(FINDING_STATUSES);
 export type FindingStatus = z.infer<typeof findingStatusSchema>;
+
+export const IMAGE_CHECK_STATUSES = ['hardened', 'partial', 'standard', 'unknown'] as const;
+export const imageCheckStatusSchema = z.enum(IMAGE_CHECK_STATUSES);
+export type ImageCheckStatus = z.infer<typeof imageCheckStatusSchema>;
+
+/** Which base images an application is built from and whether they come from the hardened registry. */
+export const imageCheckSchema = z.object({
+  status: imageCheckStatusSchema,
+  /** Registry the check compared against. */
+  registry: z.string(),
+  images: z.array(
+    z.object({ ref: z.string(), stage: z.string().nullable(), hardened: z.boolean() }),
+  ),
+  /** Where the images were read from, for example the Dockerfile path. */
+  source: z.string().nullable(),
+  /** Why the status is "unknown". */
+  note: z.string().nullable(),
+  checkedAt: isoDateSchema,
+});
+export type ImageCheck = z.infer<typeof imageCheckSchema>;
 
 export const resourceSchema = z.object({
   id: z.string(),
@@ -29,8 +50,14 @@ export const resourceSchema = z.object({
   excluded: z.boolean(),
   excludeReason: z.string().nullable(),
   openFindings: z.number().int(),
-  /** Vulnerabilities without an upstream fix that are not part of `openFindings`. */
+  /** Vulnerabilities that cannot be fixed now (no upstream fix, or blocked) and are not part of `openFindings`. */
   awaitingFix: z.number().int(),
+  /** Run the AI pre-analysis when the application changes. Switch it off per application. */
+  analysisEnabled: z.boolean(),
+  /** The latest pre-analysis, if there was one. */
+  analysis: analysisSchema.nullable(),
+  /** Base-image check; null while hardened images are off or the application was not checked yet. */
+  imageCheck: imageCheckSchema.nullable(),
   lastSeenAt: isoDateSchema,
 });
 export type Resource = z.infer<typeof resourceSchema>;
@@ -39,8 +66,26 @@ export const updateResourceSchema = z
   .object({
     excluded: z.boolean(),
     excludeReason: z.string().trim().max(300).nullable(),
+    analysisEnabled: z.boolean(),
   })
   .partial();
+
+export const FIXABILITY_STATES = ['unknown', 'fixable', 'blocked', 'no_upstream_fix'] as const;
+export const fixabilityStateSchema = z.enum(FIXABILITY_STATES);
+export type FixabilityState = z.infer<typeof fixabilityStateSchema>;
+
+/**
+ * Whether a finding can be fixed in the repository. `no_upstream_fix`: the source reports no fixed
+ * version yet. `blocked`: a fixed version exists, but not in a way that is safe to apply here (the
+ * pre-analysis or a fix run found the reason). `fixable`: the pre-analysis found a path.
+ */
+export const findingFixabilitySchema = z.object({
+  state: fixabilityStateSchema,
+  reason: z.string().nullable(),
+  plan: z.string().nullable(),
+  source: z.enum(['upstream', 'analysis', 'run']).nullable(),
+});
+export type FindingFixability = z.infer<typeof findingFixabilitySchema>;
 
 export const findingSchema = z.object({
   id: z.string(),
@@ -60,10 +105,11 @@ export const findingSchema = z.object({
   /** Set while the finding is muted: it returns to "open" at this time. */
   mutedUntil: isoDateSchema.nullable(),
   /**
-   * The finding has no upstream fix yet and the "separate findings without a fix" setting is on.
-   * Such findings are listed apart and not counted as needed.
+   * The finding cannot be fixed now (no upstream fix, or blocked) and the "separate findings that
+   * cannot be fixed" setting is on. Such findings are listed apart and not counted as needed.
    */
   awaitingFix: z.boolean(),
+  fixability: findingFixabilitySchema,
   activeRunId: z.string().nullable(),
 });
 export type Finding = z.infer<typeof findingSchema>;

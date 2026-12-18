@@ -11,10 +11,10 @@ interface WaitingSectionProps {
   children: ReactNode;
 }
 
-/** Vulnerabilities without an upstream fix: listed apart, not counted, nothing to do yet. */
+/** Vulnerabilities that cannot be fixed now: listed apart, not counted, nothing to do yet. */
 export function WaitingSection({ count, open, onOpenChange, children }: WaitingSectionProps) {
   return (
-    <section aria-label="Waiting for an upstream fix" className="grid gap-3">
+    <section aria-label="Cannot be fixed now" className="grid gap-3">
       <Collapsible open={open} onOpenChange={onOpenChange}>
         <CollapsibleTrigger asChild>
           <button
@@ -28,12 +28,12 @@ export function WaitingSection({ count, open, onOpenChange, children }: WaitingS
                 open && 'rotate-90',
               )}
             />
-            <h2 className="text-sm font-medium">Waiting for an upstream fix</h2>
+            <h2 className="text-sm font-medium">Cannot be fixed now</h2>
             <Badge variant="secondary" className="tabular-nums">
               {count}
             </Badge>
             <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground sm:block">
-              Not counted as needed. They move to the list above once a fix exists.
+              Not counted as needed. No upstream fix yet, or a fix that cannot be applied safely.
             </span>
           </button>
         </CollapsibleTrigger>

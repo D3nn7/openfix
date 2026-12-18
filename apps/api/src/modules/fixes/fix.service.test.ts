@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_FIX } from '@openfix/shared';
-import { resources } from '../../platform/db/schema';
+import { DEFAULT_FIX, runExportSchema } from '@openfix/shared';
+import { findings, resources } from '../../platform/db/schema';
 import { createTestApp, type TestApp } from '../../test/app';
 import { FIXTURE_REPO, seedVulnerability } from '../../test/fixtures';
 import { FakeDockerTestRunner } from '../../test/fake-docker-test';
@@ -569,6 +569,217 @@ describe('fix pipeline', () => {
     );
   });
 
+  describe('findings that cannot be fixed', () => {
+    const SECOND = 'lodash regular expression denial of service';
+
+    const addSecondFinding = async (): Promise<string> => {
+      const [first] = await ctx.handle.db.select().from(findings);
+      const [created] = await ctx.handle.db
+        .insert(findings)
+        .values({
+          sourceId: first?.sourceId ?? '',
+          resourceId,
+          kind: 'vulnerability',
+          fingerprint: 'vulnerability:shop:CVE-2',
+          severity: 'medium',
+          title: SECOND,
+          summary: 'Needs a new major version of the parent package',
+          details: { package: 'lodash-parent', fixAvailable: true },
+        })
+        .returning({ id: findings.id });
+      return created?.id ?? '';
+    };
+
+    const unfixedScript = (): Array<Partial<LlmResponse>> => [
+      delegateStep(),
+      writeStep('package.json', '{"dependencies":{"lodash":"4.17.21"}}\n'),
+      reportStep(),
+      toolStep('f1', 'finish', {
+        success: true,
+        summary: 'Fixed the first finding only',
+        unfixed: [
+          { finding: 2, reason: 'The fix needs lodash-parent 5, which breaks its peer range.' },
+          { finding: 9, reason: 'There is no finding 9' },
+        ],
+      }),
+    ];
+
+    it('parks what the coordinator reports as unfixed and tells the pull request about it', async () => {
+      const secondId = await addSecondFinding();
+      llm = new ScriptedLlm(unfixedScript());
+      vi.spyOn(ctx.container.llm, 'resolve').mockResolvedValue({
+        client: llm,
+        config: {
+          provider: 'openai',
+          baseUrl: 'https://llm.example/v1',
+          model: 'test-model',
+          maxTokens: 1000,
+          temperature: 0,
+          apiKey: 'sk-test',
+        },
+      });
+
+      const run = await ctx.container.fixes.start({ findingIds: [findingId, secondId] }, 'manual');
+      const task = (): string => {
+        const message = llm.requests[0]?.messages[0];
+        return message?.role === 'user' ? message.text : '';
+      };
+      await runJobs();
+
+      expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+      expect(task()).toContain(`1. [high] lodash prototype pollution`);
+      expect(task()).toContain(`2. [medium] ${SECOND}`);
+      expect(llm.requests[0]?.system).toContain('openfix-dependency-fixes');
+
+      const second = await ctx.container.findings.get(secondId);
+      expect(second.fixability).toEqual({
+        state: 'blocked',
+        reason: 'The fix needs lodash-parent 5, which breaks its peer range.',
+        plan: null,
+        source: 'run',
+      });
+      expect(second.awaitingFix).toBe(true);
+      expect((await ctx.container.findings.get(findingId)).fixability.state).toBe('unknown');
+
+      expect(prBodies[0]).toContain('## Not fixed');
+      expect(prBodies[0]).toContain(`**${SECOND}**: The fix needs lodash-parent 5`);
+      const addressed = prBodies[0]?.split('## Addressed findings')[1]?.split('## Not fixed')[0];
+      expect(addressed).toContain('lodash prototype pollution');
+      expect(addressed).not.toContain(SECOND);
+
+      const events = (await ctx.container.fixes.events(run.id, 0)).map((record) => record.event);
+      expect(events).toContainEqual({
+        type: 'note',
+        text: expect.stringContaining('Not fixed, marked as not fixable now'),
+      });
+
+      // It is not counted any more and not tried again.
+      const dashboard = await ctx.container.dashboard.overview();
+      expect(dashboard.openBySeverity.medium).toBe(0);
+      expect(dashboard.notFixable).toEqual({ noUpstreamFix: 0, blocked: 1 });
+      await expect(ctx.container.fixes.start({ findingIds: [secondId] }, 'manual')).rejects.toThrow(
+        /cannot be fixed now: The fix needs lodash-parent 5/,
+      );
+    });
+
+    it('leaves blocked findings out of bulk runs even when they are not listed apart', async () => {
+      const secondId = await addSecondFinding();
+      await ctx.container.assessments.upsertMany([
+        {
+          findingId: secondId,
+          resourceId,
+          verdict: 'blocked',
+          reason: 'Pinned by a parent package',
+          source: 'analysis',
+        },
+      ]);
+      await ctx.container.settings.setFindings({ separateNoFix: false });
+      expect((await ctx.container.findings.get(secondId)).awaitingFix).toBe(false);
+
+      const result = await ctx.container.fixes.startMany({ findingIds: [findingId, secondId] });
+      expect(result.runs).toHaveLength(1);
+      expect(result.runs[0]?.findingIds).toEqual([findingId]);
+
+      await ctx.container.fixes.cancel(result.runs[0]?.id ?? '');
+      const onlyBlocked = await ctx.container.fixes.startMany({ findingIds: [secondId] });
+      expect(onlyBlocked.runs).toHaveLength(0);
+      expect(onlyBlocked.skipped[0]?.reason).toContain(
+        'Cannot be fixed now: Pinned by a parent package',
+      );
+    });
+
+    it('does not let a run park a finding that is not a vulnerability', async () => {
+      const [vulnerability] = await ctx.handle.db.select().from(findings);
+      await ctx.handle.db
+        .update(findings)
+        .set({ kind: 'deployment_failed' })
+        .where(eq(findings.id, vulnerability?.id ?? ''));
+      llm = new ScriptedLlm(
+        unfixedScript().map((step, index) =>
+          index === 3
+            ? toolStep('f1', 'finish', {
+                success: true,
+                summary: 'Done',
+                unfixed: [{ finding: 1, reason: 'Could not do it' }],
+              })
+            : step,
+        ),
+      );
+      vi.spyOn(ctx.container.llm, 'resolve').mockResolvedValue({
+        client: llm,
+        config: {
+          provider: 'openai',
+          baseUrl: 'https://llm.example/v1',
+          model: 'test-model',
+          maxTokens: 1000,
+          temperature: 0,
+          apiKey: 'sk-test',
+        },
+      });
+      await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+      expect((await ctx.container.findings.get(findingId)).fixability.state).toBe('unknown');
+    });
+  });
+
+  describe('hardened images', () => {
+    it('tells the agents, offers the skill and lets the builder log in to the registry', async () => {
+      await ctx.container.settings.setHardenedImages({
+        enabled: true,
+        registry: 'dhi.io',
+        username: 'dockeruser',
+        password: 'dckr_pat_secret',
+      });
+      llm = new ScriptedLlm([
+        delegateStep('Switch the base image'),
+        writeStep('Dockerfile', 'FROM dhi.io/node:22\n'),
+        toolStep('b1', 'docker_build', {}),
+        reportStep(),
+        finishStep('Moved to a hardened image'),
+      ]);
+      vi.spyOn(ctx.container.llm, 'resolve').mockResolvedValue({
+        client: llm,
+        config: {
+          provider: 'openai',
+          baseUrl: 'https://llm.example/v1',
+          model: 'test-model',
+          maxTokens: 1000,
+          temperature: 0,
+          apiKey: 'sk-test',
+        },
+      });
+
+      const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+      expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+
+      const task = llm.requests[0]?.messages[0];
+      const text = task?.role === 'user' ? task.text : '';
+      expect(text).toContain('Hardened images are enabled (registry dhi.io)');
+      expect(text).toContain('The base images were not checked yet.');
+      expect(text).toContain('verify the switch with docker_build');
+      expect(llm.requests[0]?.system).toContain('- openfix-hardened-images:');
+      expect(docker.builds[0]?.registryAuth).toEqual({
+        registry: 'dhi.io',
+        username: 'dockeruser',
+        password: 'dckr_pat_secret',
+      });
+      // The login stays on the worker: it is in no event and in no prompt.
+      const events = JSON.stringify(await ctx.container.fixes.events(run.id, 0));
+      expect(events).not.toContain('dckr_pat_secret');
+      expect(JSON.stringify(llm.requests)).not.toContain('dckr_pat_secret');
+    });
+
+    it('stays silent while the feature is off', async () => {
+      const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+      expect((await ctx.container.fixes.get(run.id)).status).toBe('completed');
+      const task = llm.requests[0]?.messages[0];
+      expect(task?.role === 'user' && task.text).not.toContain('Hardened images are enabled');
+      expect(docker.builds).toHaveLength(0);
+    });
+  });
+
   it('cancels a queued run and removes nothing it never created', async () => {
     const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
     const cancelled = await ctx.container.fixes.cancel(run.id);
@@ -607,5 +818,81 @@ describe('fix pipeline', () => {
     await expect(
       ctx.container.fixes.postMessage(run.id, 'one more thing', 'me@example.com'),
     ).rejects.toThrow(/no longer exists/);
+  });
+  describe('developer mode', () => {
+    it('keeps nothing extra and exports nothing while it is off', async () => {
+      const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+      expect((await ctx.container.runs.get(run.id)).metadata['devTrace']).toBeUndefined();
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/runs/${run.id}/export`,
+        headers: { cookie: ctx.cookie },
+      });
+      expect(response.statusCode).toBe(403);
+    });
+
+    it('keeps the prompts of the run and exports the whole run', async () => {
+      await ctx.container.settings.setDeveloper({ enabled: true });
+      const run = await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/runs/${run.id}/export`,
+        headers: { cookie: ctx.cookie },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-disposition']).toMatch(
+        /^attachment; filename="openfix-run-[0-9a-f]{8}-\d{8}-\d{6}\.json"$/,
+      );
+      const bundle = runExportSchema.parse(response.json());
+      expect(bundle.run).toMatchObject({ id: run.id, status: 'completed' });
+      expect(bundle.resource).toEqual({ name: 'Shop', kind: 'application', repoFullName: REPO });
+      expect(bundle.findings.map((finding) => finding.id)).toEqual([findingId]);
+      expect(bundle.traces).toHaveLength(1);
+      expect(bundle.traces?.[0]?.prompts['coordinator']).toContain('Your role: coordinator');
+      expect(bundle.traces?.[0]?.prompts['worker']).toContain('Your role: worker');
+      expect(bundle.traces?.[0]?.model).toMatchObject({ model: 'test-model', maxTokens: 1000 });
+      expect(bundle.traces?.[0]?.limits.maxSteps).toBe(DEFAULT_FIX.maxSteps);
+      expect(bundle.events.length).toBeGreaterThan(5);
+      expect(bundle.events[0]?.event).toMatchObject({ type: 'status' });
+      expect(bundle.diagnostics.delegations).toBe(1);
+      expect(bundle.diagnostics.steps).toMatchObject({ worker: expect.any(Number) });
+      expect(bundle.diagnostics.toolCalls.byName).toMatchObject({ delegate: 1, finish: 1 });
+      expect(bundle.diagnostics.tokens.input).toBeGreaterThan(0);
+      expect(JSON.stringify(bundle)).not.toContain('ghs_secret');
+
+      const markdown = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/runs/${run.id}/export?format=md`,
+        headers: { cookie: ctx.cookie },
+      });
+      expect(markdown.body).toContain(`# Run ${run.id.slice(0, 8)} · Shop · completed`);
+      expect(markdown.body).toContain('### System prompts');
+      expect(markdown.body).toContain('calls `delegate`');
+    });
+
+    it('lists runs and analyses in the overview export', async () => {
+      await ctx.container.settings.setDeveloper({ enabled: true });
+      await ctx.container.fixes.start({ findingIds: [findingId] }, 'manual');
+      await runJobs();
+      const full = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/developer/export',
+        headers: { cookie: ctx.cookie },
+      });
+      const bundle = full.json();
+      expect(bundle.summary.runs).toMatchObject({ total: 1, byStatus: { completed: 1 } });
+      expect(bundle.runs[0].events.length).toBeGreaterThan(0);
+      const slim = await ctx.app.inject({
+        method: 'GET',
+        url: '/api/developer/export?events=false',
+        headers: { cookie: ctx.cookie },
+      });
+      expect(slim.json().runs[0].events).toEqual([]);
+      expect(slim.json().runs[0].traces).toBeNull();
+      expect(slim.json().runs[0].diagnostics.toolCalls.total).toBeGreaterThan(0);
+    });
   });
 });

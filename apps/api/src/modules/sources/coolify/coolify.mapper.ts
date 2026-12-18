@@ -63,6 +63,11 @@ export function mapResources(
       discovered.metadata = {
         ...discovered.metadata,
         buildPack: app.build_pack ?? null,
+        baseDirectory: app.base_directory ?? null,
+        dockerfileLocation: app.dockerfile_location ?? null,
+        dockerImage: app.docker_registry_image_name
+          ? `${app.docker_registry_image_name}${app.docker_registry_image_tag ? `:${app.docker_registry_image_tag}` : ''}`
+          : null,
         fqdn: app.fqdn ?? null,
       };
     } else if (kind !== 'application') {

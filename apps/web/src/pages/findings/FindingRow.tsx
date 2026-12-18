@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { KIND_LABEL, canReopen, canTriage, detailString } from '../../lib/finding';
+import { isBlocked } from '../../lib/fixability';
 import { formatShortDate, relativeTime } from '../../lib/format';
 import { SeverityBadge } from '../../ui';
 import { FindingDetails } from './FindingDetails';
@@ -34,7 +35,8 @@ function metaLine(finding: Finding): string {
   const installed = detailString(finding.details, 'installedVersion');
   const fixedIn = detailString(finding.details, 'fixedIn');
   if (pkg) parts.push(`${pkg}${installed ? ` ${installed}` : ''}${fixedIn ? ` → ${fixedIn}` : ''}`);
-  if (finding.awaitingFix) parts.push('no upstream fix yet');
+  if (isBlocked(finding)) parts.push("can't be fixed");
+  else if (finding.awaitingFix) parts.push('no upstream fix yet');
   if (finding.status === 'muted' && finding.mutedUntil)
     parts.push(`muted until ${formatShortDate(finding.mutedUntil)}`);
   parts.push(`seen ${relativeTime(finding.lastSeenAt)}`);
@@ -83,6 +85,9 @@ export function FindingRow({ finding, selection, onFix }: FindingRowProps) {
           <p className="pl-1 font-mono text-xs break-words text-muted-foreground">
             {metaLine(finding)}
           </p>
+          {isBlocked(finding) && finding.fixability.reason ? (
+            <p className="pl-1 text-xs break-words text-warning">{finding.fixability.reason}</p>
+          ) : null}
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

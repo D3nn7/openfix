@@ -5,6 +5,7 @@ import { PageHead } from '../ui';
 import { AccountTab } from './settings/AccountTab';
 import { AiSection } from './settings/AiSection';
 import { AutofixTab } from './settings/AutofixTab';
+import { DeveloperSection } from './settings/DeveloperSection';
 import { FindingsSection } from './settings/FindingsSection';
 import { NotificationsSection } from './settings/NotificationsSection';
 import { SkillsSection } from './settings/SkillsSection';
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: 'skills', label: 'Skills' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'account', label: 'Account' },
+  { id: 'developer', label: 'Developer' },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]['id'];
 
@@ -73,6 +75,7 @@ export function SettingsPage() {
           {tab === 'skills' ? <SkillsSection /> : null}
           {tab === 'notifications' ? <NotificationsSection /> : null}
           {tab === 'account' ? <AccountTab /> : null}
+          {tab === 'developer' ? <DeveloperSection /> : null}
         </div>
       </div>
     </>

@@ -1,3 +1,4 @@
+export * from './analysis';
 export * from './identity';
 export * from './jobs';
 export * from './notifications';

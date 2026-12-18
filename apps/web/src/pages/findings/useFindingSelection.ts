@@ -2,6 +2,7 @@ import { isRunActive, type Finding, type Resource } from '@openfix/shared';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRuns } from '../../api/hooks';
 import { canSelect } from '../../lib/finding';
+import { notFixableReason } from '../../lib/fixability';
 
 export interface FindingSelection {
   /** Selected findings, in list order. Findings that left the list drop out by themselves. */
@@ -50,7 +51,8 @@ export function useFindingSelection(
   const blockedReason = useCallback(
     (finding: Finding): string | null => {
       if (finding.status !== 'open') return null;
-      if (finding.awaitingFix) return 'No upstream fix yet';
+      const notFixable = notFixableReason(finding);
+      if (notFixable) return notFixable;
       if (finding.activeRunId !== null || busyRuns.has(finding.resourceId))
         return 'A fix run is in progress';
       const resource = resourceById.get(finding.resourceId);

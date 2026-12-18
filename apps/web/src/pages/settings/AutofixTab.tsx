@@ -21,6 +21,7 @@ import {
   Toggle,
   useToast,
 } from '../../ui';
+import { HardenedImagesPanel } from './HardenedImagesPanel';
 
 function AutofixForm({ initial }: { initial: AutofixSettings }) {
   const { autofix } = useSettingsActions();
@@ -221,6 +222,7 @@ export function AutofixTab() {
           {fix.data ? <FixForm initial={fix.data} /> : null}
         </QueryBoundary>
       </Panel>
+      <HardenedImagesPanel />
     </>
   );
 }

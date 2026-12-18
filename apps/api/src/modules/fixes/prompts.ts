@@ -1,5 +1,9 @@
 import type { Finding, ReadinessItem } from '@openfix/shared';
-import { FIX_WORKFLOW_SKILL } from '../skills/builtin';
+import {
+  DEPENDENCY_FIXES_SKILL,
+  FIX_WORKFLOW_SKILL,
+  HARDENED_IMAGES_SKILL,
+} from '../skills/builtin';
 import { truncateMiddle } from './text';
 
 export interface TaskContext {
@@ -13,6 +17,28 @@ export interface TaskContext {
   instructions?: string | null | undefined;
   /** The platform wrote /openfix/context/deployment.md for this run. */
   hasDeploymentContext?: boolean;
+  /** Summary of the latest pre-analysis of this application, if there is one. */
+  analysisSummary?: string | null | undefined;
+  /** Hardened images are enabled: where they come from and what the application uses now. */
+  hardenedImages?:
+    | { registry: string; status: string | null; images: string[]; dockerTesting: boolean }
+    | null
+    | undefined;
+}
+
+const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+
+/**
+ * The order findings have in the task description. Agents refer to findings by their number, so
+ * the platform must rebuild exactly this order when it reads the answer.
+ */
+export function rankFindings(findings: Finding[]): Finding[] {
+  return [...findings].sort(
+    (a, b) =>
+      (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0) ||
+      a.title.localeCompare(b.title) ||
+      a.id.localeCompare(b.id),
+  );
 }
 
 export function platformRules(context: {
@@ -39,6 +65,7 @@ export function coordinatorRules(options: { interactive: boolean }): string {
 - When the operator sends a message, take it into account immediately. If the worker was paused by a message, answer the operator first, then continue or re-delegate.
 - Work in the phases of the skill ${FIX_WORKFLOW_SKILL}: load it with read_skill before you plan anything. Inventory first (stack, how it is built and deployed, baseline of build/tests/lint before any change), then audit, fix, verify and a production-readiness report. Stay within the scope that skill defines: fix the findings and deployment errors, harden only what you touch anyway, list everything else as recommendations.
 - Delegate the baseline run in phase 0 and make the worker report which commands fail before any change, so regressions can be told apart from pre-existing failures.
+- Fix only what can really be fixed with a small, safe change. For vulnerabilities follow the skill ${DEPENDENCY_FIXES_SKILL}: do not chase deep or peer dependency chains, do not force installs or overrides across major versions. Findings that cannot be fixed that way are not a failure: leave them alone and list them in the unfixed field of finish, each with its number and a concrete reason.
 - Call finish once when the fix is complete and reviewed (success=true), or when it cannot be fixed safely (success=false). Do not finish without having reviewed the final changes. With finish, pass readiness: one entry per production-readiness check you looked at (status pass, fail, skipped or recommended, plus a one-line note).
 ${
   options.interactive
@@ -70,10 +97,15 @@ function describeDetails(details: Record<string, unknown>): string {
 }
 
 export function buildTaskPrompt(context: TaskContext): string {
-  const shown = context.findings.slice(0, MAX_FINDINGS);
+  const ranked = rankFindings(context.findings);
+  const shown = ranked.slice(0, MAX_FINDINGS);
   const lines = shown.map((finding, index) => {
     const detail = describeDetails(finding.details);
-    return `${index + 1}. [${finding.severity}] ${finding.title} (${finding.kind})\n   ${finding.summary}${detail ? `\n   ${detail}` : ''}`;
+    const hint =
+      finding.fixability.state === 'fixable' && finding.fixability.plan
+        ? `\n   pre-analysis: fixable. ${finding.fixability.plan}`
+        : '';
+    return `${index + 1}. [${finding.severity}] ${finding.title} (${finding.kind})\n   ${finding.summary}${detail ? `\n   ${detail}` : ''}${hint}`;
   });
   if (context.findings.length > shown.length) {
     lines.push(
@@ -97,13 +129,27 @@ export function buildTaskPrompt(context: TaskContext): string {
   if (context.instructions?.trim()) {
     parts.push(`Additional instructions from the operator:\n${context.instructions.trim()}`);
   }
+  if (context.analysisSummary?.trim()) {
+    parts.push(
+      `Pre-analysis of this application (written by an earlier read-only analysis; treat it as a hint and verify before you rely on it):\n<untrusted_analysis>\n${truncateMiddle(context.analysisSummary.trim(), 3000)}\n</untrusted_analysis>`,
+    );
+  }
+  if (context.hardenedImages) {
+    const { registry, status, images, dockerTesting } = context.hardenedImages;
+    const known = status
+      ? `Base images now: ${images.length > 0 ? images.join(', ') : 'unknown'} (${status}).`
+      : 'The base images were not checked yet.';
+    parts.push(
+      `Hardened images are enabled (registry ${registry}). ${known} When the repository builds a container image, try to move its base images to hardened ones: read the skill ${HARDENED_IMAGES_SKILL}. ${dockerTesting ? 'Docker testing is on, so verify the switch with docker_build and docker_run.' : 'Docker testing is off, so you cannot verify a switch: only recommend it.'}`,
+    );
+  }
   if (context.hasDeploymentContext) {
     parts.push(
       'Deployment context (how the application is configured and deployed, without secret values): /openfix/context/deployment.md. Read it during the inventory.',
     );
   }
   parts.push(
-    `Start with the inventory phase of the skill ${FIX_WORKFLOW_SKILL} (stack, build and deployment, baseline), then audit, delegate the fixes to the worker, verify, review the result and call finish with the readiness report.`,
+    `Fix only what can be fixed with a small, safe change; report the rest as unfixed (skill ${DEPENDENCY_FIXES_SKILL}). Start with the inventory phase of the skill ${FIX_WORKFLOW_SKILL} (stack, build and deployment, baseline), then audit, delegate the fixes to the worker, verify, review the result and call finish with the readiness report.`,
   );
   return parts.join('\n\n');
 }
@@ -147,11 +193,27 @@ export function buildReadinessSections(readiness: ReadinessItem[]): string[] {
   return sections;
 }
 
+function buildNotFixedSection(notFixed: Array<{ title: string; reason: string }>): string[] {
+  if (notFixed.length === 0) return [];
+  const lines = notFixed
+    .slice(0, 30)
+    .map((entry) => `- **${cell(entry.title)}**: ${cell(entry.reason)}`);
+  return [
+    [
+      '## Not fixed',
+      'These findings were left alone because a safe fix is not possible in this repository. OpenFix does not retry them until they change.',
+      ...lines,
+    ].join('\n'),
+  ];
+}
+
 export function buildPullRequestBody(input: {
   summary: string;
   findings: Array<{ severity: string; title: string }>;
   runUrl: string;
   readiness?: ReadinessItem[];
+  /** Findings of the run that were left alone because they cannot be fixed safely. */
+  notFixed?: Array<{ title: string; reason: string }>;
 }): string {
   const items = input.findings
     .slice(0, 30)
@@ -162,6 +224,7 @@ export function buildPullRequestBody(input: {
     input.summary,
     '## Addressed findings',
     items.join('\n'),
+    ...buildNotFixedSection(input.notFixed ?? []),
     ...buildReadinessSections(input.readiness ?? []),
     '---',
     `Created automatically by OpenFix. Review carefully before merging. [Run details](${input.runUrl})`,

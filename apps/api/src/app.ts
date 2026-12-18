@@ -5,6 +5,7 @@ import type { Container } from './container';
 import { registerPlugins } from './http/plugins';
 import { authRoutes } from './modules/auth/auth.routes';
 import { dashboardRoutes } from './modules/dashboard/dashboard.routes';
+import { developerRoutes } from './modules/developer/developer.routes';
 import { fixRoutes } from './modules/fixes/fix.routes';
 import { githubRoutes } from './modules/github/github.routes';
 import { notificationRoutes } from './modules/notifications/notifications.routes';
@@ -36,6 +37,7 @@ export async function buildApp(container: Container): Promise<FastifyInstance> {
   await app.register(fixRoutes, { container });
   await app.register(skillRoutes, { container });
   await app.register(dashboardRoutes, { container });
+  await app.register(developerRoutes, { container });
 
   return app;
 }

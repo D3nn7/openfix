@@ -14,6 +14,14 @@ export interface TestBuildOptions {
   buildArgs: Record<string, string>;
   target?: string | undefined;
   timeoutMs: number;
+  /** Login for the registry the base images come from (hardened images). Never leaves the worker. */
+  registryAuth?: RegistryAuth | undefined;
+}
+
+export interface RegistryAuth {
+  registry: string;
+  username: string;
+  password: string;
 }
 
 export interface TestBuildOutcome {

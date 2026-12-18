@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { GithubManifestResponse, GithubStatus } from '@openfix/shared';
+import type { GithubManifestInput, GithubManifestResponse, GithubStatus } from '@openfix/shared';
 import { z } from 'zod';
 import type { AppConfig } from '../../config/env';
 import type { Clock } from '../../platform/clock';
@@ -17,6 +17,8 @@ import type {
 
 const APP_KEY = 'github.app';
 const STATE_KEY = 'github.manifestState';
+const INSTALL_STATE_KEY = 'github.installState';
+const ACCESS_KEY = 'github.access';
 const STATE_TTL_MS = 15 * 60 * 1000;
 const REPO_CACHE_MS = 5 * 60 * 1000;
 
@@ -32,6 +34,9 @@ const appSchema = z.object({
 });
 
 const stateSchema = z.object({ value: z.string(), expiresAt: z.number() });
+/** `accounts: null` is the setting of apps connected before the allowlist: every installation counts. */
+const accessSchema = z.object({ accounts: z.array(z.string()).nullable() });
+const sameAccount = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 export interface PullRequestInput {
   title: string;
@@ -61,6 +66,8 @@ export interface GithubPort {
 interface RepoCache {
   loadedAt: number;
   byRepo: Map<string, number>;
+  /** Accounts the app is installed on but that are not allowed (lower case). */
+  blocked: Set<string>;
 }
 
 export class GithubService implements RepoAccess, GithubPort {
@@ -81,7 +88,16 @@ export class GithubService implements RepoAccess, GithubPort {
 
   async status(): Promise<GithubStatus> {
     const app = await this.getApp();
-    if (!app) return { configured: false, app: null, installUrl: null, installations: [] };
+    if (!app) {
+      return {
+        configured: false,
+        app: null,
+        installUrl: null,
+        restricted: false,
+        installations: [],
+      };
+    }
+    const allowed = await this.allowedAccounts();
     let installations: InstallationInfo[] = [];
     try {
       installations = await this.api.installations(app);
@@ -92,16 +108,32 @@ export class GithubService implements RepoAccess, GithubPort {
       configured: true,
       app: { id: app.id, slug: app.slug, name: app.name, htmlUrl: app.htmlUrl },
       installUrl: `${this.webUrl()}/apps/${app.slug}/installations/new`,
-      installations,
+      restricted: allowed !== null,
+      installations: installations.map((installation) => ({
+        ...installation,
+        allowed: isAllowed(allowed, installation.account),
+      })),
     };
   }
 
-  async createManifest(): Promise<GithubManifestResponse> {
-    const state = randomBytes(24).toString('base64url');
-    await this.store.setJson(STATE_KEY, {
-      value: state,
-      expiresAt: this.clock().getTime() + STATE_TTL_MS,
-    });
+  /** The accounts OpenFix may use; `null` means every installation (apps from before the allowlist). */
+  async allowedAccounts(): Promise<string[] | null> {
+    return (await this.store.getJson(ACCESS_KEY, accessSchema, { accounts: null })).accounts;
+  }
+
+  async setAllowedAccounts(accounts: string[]): Promise<GithubStatus> {
+    const unique = accounts.filter(
+      (account, index) => accounts.findIndex((other) => sameAccount(other, account)) === index,
+    );
+    await this.store.setJson(ACCESS_KEY, { accounts: unique });
+    this.invalidate();
+    return this.status();
+  }
+
+  async createManifest(
+    input: GithubManifestInput = { public: true },
+  ): Promise<GithubManifestResponse> {
+    const state = await this.newState(STATE_KEY);
     const base = this.config.appOrigin;
     const manifest = {
       name: `OpenFix ${randomBytes(3).toString('hex')}`,
@@ -109,12 +141,15 @@ export class GithubService implements RepoAccess, GithubPort {
       redirect_url: `${base}/api/github/callback`,
       setup_url: `${base}/api/github/setup`,
       setup_on_update: true,
-      public: false,
+      public: input.public,
       default_permissions: { contents: 'write', pull_requests: 'write', metadata: 'read' },
       default_events: [],
     };
+    const owner = input.organization
+      ? `/organizations/${encodeURIComponent(input.organization)}`
+      : '';
     return {
-      postUrl: `${this.webUrl()}/settings/apps/new?state=${encodeURIComponent(state)}`,
+      postUrl: `${this.webUrl()}${owner}/settings/apps/new?state=${encodeURIComponent(state)}`,
       manifest: JSON.stringify(manifest),
       state,
     };
@@ -137,11 +172,54 @@ export class GithubService implements RepoAccess, GithubPort {
       clientSecret: converted.client_secret,
       webhookSecret: converted.webhook_secret ?? null,
     });
+    // A new app may be public: nothing is used until the operator allows an account.
+    await this.store.setJson(ACCESS_KEY, { accounts: [] });
     this.invalidate();
+  }
+
+  /** The link to install the app on an account. Coming back through it allows that account. */
+  async createInstallLink(): Promise<string> {
+    const app = await this.requireApp();
+    const state = await this.newState(INSTALL_STATE_KEY);
+    return `${this.webUrl()}/apps/${app.slug}/installations/new?state=${encodeURIComponent(state)}`;
+  }
+
+  /**
+   * GitHub sends the browser back after an installation. Only a return that carries the state we
+   * issued allows the account; an installation made elsewhere must be allowed by hand.
+   * Returns the allowed account, or null when nothing was allowed.
+   */
+  async completeInstall(state: string | undefined, installationId: number): Promise<string | null> {
+    this.invalidate();
+    if (!state) return null;
+    const stored = await this.store.getJson(INSTALL_STATE_KEY, stateSchema, {
+      value: '',
+      expiresAt: 0,
+    });
+    if (!stored.value || stored.value !== state || stored.expiresAt < this.clock().getTime()) {
+      return null;
+    }
+    await this.store.delete(INSTALL_STATE_KEY);
+    const app = await this.requireApp();
+    let installation: InstallationInfo;
+    try {
+      installation = await this.api.installation(app, installationId);
+    } catch (error) {
+      // The browser is mid-redirect: a failed lookup must not become an error page.
+      this.logger.warn({ err: error }, 'could not look up the new GitHub installation');
+      return null;
+    }
+    const allowed = await this.allowedAccounts();
+    if (allowed !== null && !isAllowed(allowed, installation.account)) {
+      await this.setAllowedAccounts([...allowed, installation.account]);
+    }
+    return installation.account;
   }
 
   async disconnect(): Promise<void> {
     await this.store.delete(APP_KEY);
+    await this.store.delete(ACCESS_KEY);
+    await this.store.delete(INSTALL_STATE_KEY);
     this.invalidate();
   }
 
@@ -155,11 +233,23 @@ export class GithubService implements RepoAccess, GithubPort {
     return cache ? new Set(cache.byRepo.keys()) : null;
   }
 
+  async blockedAccounts(): Promise<Set<string>> {
+    return new Set((await this.loadRepos())?.blocked ?? []);
+  }
+
   async tokenForRepo(repoFullName: string): Promise<GitCredentials> {
     const app = await this.requireApp();
     const cache = await this.loadRepos();
     const installationId = cache?.byRepo.get(repoFullName.toLowerCase());
     if (!installationId) {
+      const owner = repoFullName.split('/')[0] ?? '';
+      if (cache?.blocked.has(owner.toLowerCase())) {
+        throw new AppError(
+          'account_not_allowed',
+          `${owner} is not allowed. Allow it under Settings > GitHub`,
+          409,
+        );
+      }
       throw new AppError(
         'repo_not_accessible',
         `The GitHub App is not installed on ${repoFullName}`,
@@ -173,6 +263,12 @@ export class GithubService implements RepoAccess, GithubPort {
     const { token } = await this.tokenForRepo(repoFullName);
     const repo = await this.api.repository(token, repoFullName);
     return { defaultBranch: repo.defaultBranch };
+  }
+
+  /** Reads one text file of a repository without cloning it. */
+  async readFile(repoFullName: string, filePath: string, ref: string): Promise<string | null> {
+    const { token } = await this.tokenForRepo(repoFullName);
+    return this.api.fileContent(token, repoFullName, filePath, ref);
   }
 
   async openPullRequest(
@@ -230,8 +326,14 @@ export class GithubService implements RepoAccess, GithubPort {
     if (this.repoCache && this.clock().getTime() - this.repoCache.loadedAt < REPO_CACHE_MS)
       return this.repoCache;
     const byRepo = new Map<string, number>();
+    const blocked = new Set<string>();
     try {
+      const allowed = await this.allowedAccounts();
       for (const installation of await this.api.installations(app)) {
+        if (!isAllowed(allowed, installation.account)) {
+          blocked.add(installation.account.toLowerCase());
+          continue;
+        }
         const { token } = await this.installationToken(app, installation.id);
         for (const name of await this.api.installationRepositories(token)) {
           byRepo.set(name.toLowerCase(), installation.id);
@@ -239,9 +341,22 @@ export class GithubService implements RepoAccess, GithubPort {
       }
     } catch (error) {
       this.logger.warn({ err: error }, 'could not load GitHub repositories');
-      return this.repoCache ?? { loadedAt: 0, byRepo };
+      return this.repoCache ?? { loadedAt: 0, byRepo, blocked };
     }
-    this.repoCache = { loadedAt: this.clock().getTime(), byRepo };
+    this.repoCache = { loadedAt: this.clock().getTime(), byRepo, blocked };
     return this.repoCache;
   }
+
+  private async newState(key: string): Promise<string> {
+    const state = randomBytes(24).toString('base64url');
+    await this.store.setJson(key, {
+      value: state,
+      expiresAt: this.clock().getTime() + STATE_TTL_MS,
+    });
+    return state;
+  }
+}
+
+function isAllowed(allowed: string[] | null, account: string): boolean {
+  return allowed === null || allowed.some((entry) => sameAccount(entry, account));
 }

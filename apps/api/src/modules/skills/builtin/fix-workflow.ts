@@ -16,6 +16,7 @@ Every run follows the same five phases, for any stack. Do not skip a phase; a ph
 - **Fix when touched:** production-readiness gaps in files you change anyway (for example a Dockerfile you already edit). Keep each one small and low risk.
 - **Recommend only:** everything else. Do not change it, list it in the readiness report with a one-line reason.
 - Never widen the scope to refactors, formatting or dependency majors that nothing requires.
+- **Vulnerabilities:** fix only what a small, safe change can fix (skill \`openfix-dependency-fixes\`). Do not chase deep or peer dependency chains and do not force installs; report what cannot be fixed with \`unfixed\` in \`finish\`.
 
 ## Phase 0 - Inventory (before any change)
 
@@ -47,5 +48,5 @@ Before you call finish, review the final changes with show_changes and pass a re
 
 ## Stop conditions
 
-Finish with success=false and a clear reason when the fix would need secrets, access you do not have, a breaking upgrade nobody asked for, or when the baseline is so broken that your change cannot be verified.`,
+Finish with success=false and a clear reason when the fix would need secrets, access you do not have, a breaking upgrade nobody asked for, or when the baseline is so broken that your change cannot be verified. When some findings are fixed and others are not fixable, finish with success=true and list the others in \`unfixed\`.`,
 };

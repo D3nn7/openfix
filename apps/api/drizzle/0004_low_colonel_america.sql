@@ -1,0 +1,1 @@
+ALTER TABLE "resource_analyses" ADD COLUMN "trace" jsonb;

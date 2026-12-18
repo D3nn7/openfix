@@ -18,7 +18,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useRunActions } from '../../api/hooks';
+import { useDeveloperMode, useRunActions } from '../../api/hooks';
+import { ExportMenu } from '../../forms/ExportMenu';
 import { formatCompact, formatDuration, relativeTime } from '../../lib/format';
 import { Button, ConfirmDialog, RunStatusBadge, useTicker } from '../../ui';
 
@@ -35,6 +36,7 @@ interface RunHeaderProps {
 export function RunHeader({ run, live, panelOpen, onTogglePanel, changed }: RunHeaderProps) {
   const { cancel, approve, destroySandbox } = useRunActions();
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const developer = useDeveloperMode();
   const active = isRunActive(run.status);
   useTicker(1000, active);
 
@@ -91,7 +93,7 @@ export function RunHeader({ run, live, panelOpen, onTogglePanel, changed }: RunH
           ) : null}
         </p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {run.status === 'awaiting_approval' ? (
           <Button
             variant="primary"
@@ -113,6 +115,7 @@ export function RunHeader({ run, live, panelOpen, onTogglePanel, changed }: RunH
             <ExternalLink /> Pull request #{run.prNumber}
           </a>
         ) : null}
+        {developer ? <ExportMenu path={`/api/runs/${run.id}/export`} /> : null}
         <ShadButton
           variant="outline"
           size="icon"

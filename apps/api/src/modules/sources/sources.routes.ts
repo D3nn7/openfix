@@ -1,10 +1,12 @@
 import {
   advisorySchema,
+  analysisSchema,
   bulkFindingActionSchema,
   bulkFindingResultSchema,
   createSourceSchema,
   findingQuerySchema,
   findingSchema,
+  imageCheckSchema,
   okSchema,
   resourceSchema,
   sourceSchema,
@@ -23,7 +25,7 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
   app,
   { container },
 ) => {
-  const { sources, scheduler, resources, findings, advisories } = container;
+  const { sources, scheduler, resources, findings, advisories, analysis, images } = container;
 
   app.get('/api/sources', { schema: { response: { 200: z.array(sourceSchema) } } }, () =>
     sources.list(),
@@ -79,6 +81,18 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
     (request) => resources.update(request.params.id, request.body),
   );
 
+  app.post(
+    '/api/resources/:id/analysis',
+    { schema: { params: idParams, response: { 202: analysisSchema } } },
+    async (request, reply) => reply.status(202).send(await analysis.request(request.params.id)),
+  );
+
+  app.post(
+    '/api/resources/:id/image-check',
+    { schema: { params: idParams, response: { 200: imageCheckSchema.nullable() } } },
+    (request) => images.checkNow(request.params.id),
+  );
+
   app.get(
     '/api/findings',
     { schema: { querystring: findingQuerySchema, response: { 200: z.array(findingSchema) } } },
@@ -101,6 +115,12 @@ export const sourceRoutes: FastifyPluginAsyncZod<{ container: Container }> = asy
     '/api/findings/bulk',
     { schema: { body: bulkFindingActionSchema, response: { 200: bulkFindingResultSchema } } },
     (request) => findings.bulk(request.body),
+  );
+
+  app.post(
+    '/api/findings/:id/fixability/reset',
+    { schema: { params: idParams, response: { 200: findingSchema } } },
+    (request) => findings.resetFixability(request.params.id),
   );
 
   app.post(

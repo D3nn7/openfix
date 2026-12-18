@@ -32,6 +32,7 @@ import {
   QueryBoundary,
   RunStatusBadge,
   SeverityBadge,
+  StatusDot,
   linkClass,
   severityText,
   useToast,
@@ -125,6 +126,7 @@ function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
   const total = Object.values(counts).reduce((sum, value) => sum + (value ?? 0), 0);
   const max = Math.max(1, ...Object.values(counts).map((value) => value ?? 0));
   const waitingForFix = dashboard.data?.awaitingFix ?? 0;
+  const notFixable = dashboard.data?.notFixable;
 
   return (
     <Panel
@@ -179,13 +181,106 @@ function OpenFindings({ onFix }: { onFix: (findings: Finding[]) => void }) {
             className="flex items-center justify-between gap-3 border-t px-5 py-3 text-sm text-muted-foreground hover:bg-accent/50 hover:text-foreground"
           >
             <span>
-              <span className="font-medium tabular-nums">{waitingForFix}</span> waiting for an
-              upstream fix
+              <span className="font-medium tabular-nums">{waitingForFix}</span> cannot be fixed now
+              {notFixable ? (
+                <span className="ml-2 text-xs">
+                  {[
+                    notFixable.noUpstreamFix > 0
+                      ? `${notFixable.noUpstreamFix} no upstream fix`
+                      : '',
+                    notFixable.blocked > 0 ? `${notFixable.blocked} blocked` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              ) : null}
             </span>
             <ChevronRight aria-hidden="true" className="size-4" />
           </Link>
         ) : null}
       </>
+    </Panel>
+  );
+}
+
+const IMAGE_ROWS = [
+  { key: 'hardened', label: 'Hardened', tone: 'ok' },
+  { key: 'partial', label: 'Partly', tone: 'warn' },
+  { key: 'standard', label: 'Standard', tone: 'error' },
+  { key: 'unknown', label: 'Unknown', tone: 'idle' },
+] as const;
+
+/** Whether the applications are built from hardened base images. Only shown while the setting is on. */
+function HardenedImages() {
+  const dashboard = useDashboard();
+  const summary = dashboard.data?.hardenedImages;
+  if (!summary) return null;
+  const checked = summary.applications - summary.pending;
+  return (
+    <Panel
+      title="Hardened images"
+      description={`Registry ${summary.registry}`}
+      className="lg:col-span-2"
+      actions={
+        <Link
+          to="/applications?images=not-hardened"
+          className="text-sm text-muted-foreground hover:text-foreground hover:underline"
+        >
+          Show applications
+        </Link>
+      }
+    >
+      {summary.applications === 0 ? (
+        <p className="text-sm text-muted-foreground">No applications to check yet.</p>
+      ) : (
+        <div className="grid gap-4">
+          <p className="text-sm">
+            <span className="text-lg font-semibold tabular-nums">{summary.hardened}</span> of{' '}
+            <span className="tabular-nums">{summary.applications}</span>{' '}
+            {summary.applications === 1 ? 'application uses' : 'applications use'} hardened images.
+          </p>
+          <div
+            role="img"
+            aria-label={`${summary.hardened} hardened, ${summary.partial} partly, ${summary.standard} standard, ${summary.unknown} unknown`}
+            className="flex h-1.5 overflow-hidden rounded-sm bg-muted"
+          >
+            {IMAGE_ROWS.map((row) =>
+              summary[row.key] > 0 ? (
+                <span
+                  key={row.key}
+                  className={cn(
+                    'h-full',
+                    row.tone === 'ok' && 'bg-success',
+                    row.tone === 'warn' && 'bg-warning',
+                    row.tone === 'error' && 'bg-destructive',
+                    row.tone === 'idle' && 'bg-muted-foreground/40',
+                  )}
+                  style={{ width: `${(summary[row.key] / summary.applications) * 100}%` }}
+                />
+              ) : null,
+            )}
+          </div>
+          <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {IMAGE_ROWS.map((row) => (
+              <li key={row.key} className="inline-flex items-center gap-2">
+                <StatusDot tone={row.tone} />
+                <span className="text-muted-foreground">{row.label}</span>
+                <span className="font-medium tabular-nums">{summary[row.key]}</span>
+              </li>
+            ))}
+            {summary.pending > 0 ? (
+              <li className="inline-flex items-center gap-2 text-muted-foreground">
+                {`${summary.pending} not checked yet`}
+              </li>
+            ) : null}
+          </ul>
+          {checked === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              The first check runs shortly. You can also start one from an application.
+            </p>
+          ) : null}
+        </div>
+      )}
     </Panel>
   );
 }
@@ -282,6 +377,7 @@ export function DashboardPage() {
             <div className="grid gap-6 lg:grid-cols-2">
               <OpenFindings onFix={setFixing} />
               <RecentRuns />
+              <HardenedImages />
             </div>
           </>
         )}

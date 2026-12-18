@@ -1,6 +1,6 @@
 import { createSign } from 'node:crypto';
 import { z } from 'zod';
-import { requestJson, type FetchFn } from '../../platform/http/request';
+import { HttpError, requestJson, type FetchFn } from '../../platform/http/request';
 
 const appInfoSchema = z.looseObject({
   id: z.number(),
@@ -11,7 +11,7 @@ const appInfoSchema = z.looseObject({
 
 const installationSchema = z.looseObject({
   id: z.number(),
-  account: z.looseObject({ login: z.string() }).nullish(),
+  account: z.looseObject({ login: z.string(), type: z.string().nullish() }).nullish(),
   repository_selection: z.enum(['all', 'selected']),
   html_url: z.string(),
 });
@@ -24,6 +24,11 @@ const repositoriesSchema = z.looseObject({
 });
 
 const repoSchema = z.looseObject({ full_name: z.string(), default_branch: z.string() });
+const contentSchema = z.looseObject({
+  type: z.literal('file'),
+  encoding: z.literal('base64'),
+  content: z.string(),
+});
 
 const pullSchema = z.looseObject({ html_url: z.string(), number: z.number() });
 const pullStateSchema = z.looseObject({
@@ -59,6 +64,7 @@ export interface GithubAppCredentials {
 export interface InstallationInfo {
   id: number;
   account: string;
+  accountType: 'user' | 'organization';
   repositorySelection: 'all' | 'selected';
   htmlUrl: string;
 }
@@ -78,6 +84,16 @@ export function createAppJwt(app: { id: number; pem: string }, nowSeconds: numbe
   })}`;
   const signature = createSign('RSA-SHA256').update(unsigned).sign(app.pem).toString('base64url');
   return `${unsigned}.${signature}`;
+}
+
+function toInstallationInfo(entry: z.infer<typeof installationSchema>): InstallationInfo {
+  return {
+    id: entry.id,
+    account: entry.account?.login ?? 'unknown',
+    accountType: entry.account?.type === 'Organization' ? 'organization' : 'user',
+    repositorySelection: entry.repository_selection,
+    htmlUrl: entry.html_url,
+  };
 }
 
 export class GithubApi {
@@ -102,18 +118,23 @@ export class GithubApi {
   }
 
   async installations(app: GithubAppCredentials): Promise<InstallationInfo[]> {
-    const payload = await this.request<unknown>('/app/installations?per_page=100', {
+    const result: InstallationInfo[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const payload = await this.request<unknown>(`/app/installations?per_page=100&page=${page}`, {
+        bearer: this.jwt(app),
+      });
+      const entries = z.array(installationSchema).parse(payload);
+      result.push(...entries.map(toInstallationInfo));
+      if (entries.length < 100) break;
+    }
+    return result;
+  }
+
+  async installation(app: GithubAppCredentials, id: number): Promise<InstallationInfo> {
+    const payload = await this.request<unknown>(`/app/installations/${id}`, {
       bearer: this.jwt(app),
     });
-    return z
-      .array(installationSchema)
-      .parse(payload)
-      .map((entry) => ({
-        id: entry.id,
-        account: entry.account?.login ?? 'unknown',
-        repositorySelection: entry.repository_selection,
-        htmlUrl: entry.html_url,
-      }));
+    return toInstallationInfo(installationSchema.parse(payload));
   }
 
   async createInstallationToken(
@@ -153,6 +174,28 @@ export class GithubApi {
   ): Promise<{ fullName: string; defaultBranch: string }> {
     const parsed = repoSchema.parse(await this.request(`/repos/${fullName}`, { bearer: token }));
     return { fullName: parsed.full_name, defaultBranch: parsed.default_branch };
+  }
+
+  /** Text of one file at a ref; null when the path does not exist or is not a regular file. */
+  async fileContent(
+    token: string,
+    fullName: string,
+    filePath: string,
+    ref: string,
+  ): Promise<string | null> {
+    const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+    try {
+      const payload = await this.request<unknown>(
+        `/repos/${fullName}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`,
+        { bearer: token },
+      );
+      const parsed = contentSchema.safeParse(payload);
+      if (!parsed.success) return null;
+      return Buffer.from(parsed.data.content.replace(/\s/g, ''), 'base64').toString('utf8');
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   async createPullRequest(

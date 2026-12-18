@@ -1,5 +1,6 @@
 import {
   advisorySchema,
+  analysisSchema,
   discoverSkillsResultSchema,
   externalSkillSchema,
   skillCheckResultSchema,
@@ -8,6 +9,7 @@ import {
   skillsOverviewSchema,
   autofixSchema,
   componentStatusSchema,
+  developerSchema,
   bulkFindingResultSchema,
   bulkRunResultSchema,
   bulkRunSchema,
@@ -17,8 +19,11 @@ import {
   findingSchema,
   findingsSettingsSchema,
   fixSchema,
+  githubInstallLinkSchema,
   githubManifestResponseSchema,
   githubStatusSchema,
+  hardenedImagesSchema,
+  imageCheckSchema,
   llmSchema,
   llmTestResultSchema,
   meSchema,
@@ -43,9 +48,12 @@ import {
   type CreateRunInput,
   type CreateSourceInput,
   type CreateTargetInput,
+  type DeveloperInput,
   type DiscoverSkillsInput,
   type FindingQuery,
+  type GithubManifestInput,
   type FindingsSettings,
+  type HardenedImagesInput,
   type FixSettings,
   type LlmInput,
   type PromptSettings,
@@ -62,7 +70,7 @@ import {
   type UseQueryOptions,
 } from '@tanstack/react-query';
 import { z } from 'zod';
-import { ApiError, del, get, patch, post, put } from './client';
+import { ApiError, del, download, get, patch, post, put } from './client';
 
 export const keys = {
   me: ['me'] as const,
@@ -84,6 +92,8 @@ export const keys = {
   autofix: ['settings', 'autofix'] as const,
   findingsSettings: ['settings', 'findings'] as const,
   fix: ['settings', 'fix'] as const,
+  hardened: ['settings', 'hardened-images'] as const,
+  developer: ['settings', 'developer'] as const,
   llm: ['settings', 'llm'] as const,
   prompt: ['settings', 'prompt'] as const,
   github: ['github'] as const,
@@ -163,6 +173,14 @@ export const useResources = () =>
   useQuery({
     queryKey: keys.resources,
     queryFn: () => get('/api/resources', z.array(resourceSchema)),
+    // An analysis takes minutes; follow it while one is queued or running.
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (resource) =>
+          resource.analysis?.status === 'queued' || resource.analysis?.status === 'running',
+      )
+        ? 5_000
+        : false,
   });
 
 export const useSources = () =>
@@ -238,6 +256,24 @@ export const useFindingsSettings = () =>
   });
 export const useFixSettings = () =>
   useQuery({ queryKey: keys.fix, queryFn: () => get('/api/settings/fix', fixSchema) });
+export const useHardenedImages = () =>
+  useQuery({
+    queryKey: keys.hardened,
+    queryFn: () => get('/api/settings/hardened-images', hardenedImagesSchema),
+  });
+export const useDeveloper = () =>
+  useQuery({
+    queryKey: keys.developer,
+    queryFn: () => get('/api/settings/developer', developerSchema),
+    staleTime: 30_000,
+  });
+
+/** Developer mode is on (stored setting or environment). False while unknown. */
+export const useDeveloperMode = (): boolean => useDeveloper().data?.enabled ?? false;
+
+/** Downloads a file from the API, for example an export. */
+export const useDownload = () => useMutation({ mutationFn: (path: string) => download(path) });
+
 export const useLlm = () =>
   useQuery({ queryKey: keys.llm, queryFn: () => get('/api/settings/llm', llmSchema) });
 export const usePrompt = () =>
@@ -356,11 +392,41 @@ export function useSourceActions() {
 export function useResourceActions() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (input: { id: string; excluded: boolean; excludeReason?: string | null }) => {
+    mutationFn: (input: {
+      id: string;
+      excluded?: boolean;
+      excludeReason?: string | null;
+      analysisEnabled?: boolean;
+    }) => {
       const { id, ...body } = input;
       return patch(`/api/resources/${id}`, resourceSchema, body);
     },
     onSuccess: () => invalidate(keys.resources, ['findings'], keys.dashboard),
+  });
+}
+
+/** Pre-analysis and base-image check of one application, started by hand. */
+export function useApplicationChecks() {
+  const invalidate = useInvalidate();
+  return {
+    analyze: useMutation({
+      mutationFn: (id: string) => post(`/api/resources/${id}/analysis`, analysisSchema),
+      onSuccess: () => invalidate(keys.resources),
+    }),
+    checkImages: useMutation({
+      mutationFn: (id: string) =>
+        post(`/api/resources/${id}/image-check`, imageCheckSchema.nullable()),
+      onSuccess: () => invalidate(keys.resources, keys.dashboard),
+    }),
+  };
+}
+
+/** Forget why a finding was judged not fixable, so the next analysis or run looks at it again. */
+export function useResetFixability() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (id: string) => post(`/api/findings/${id}/fixability/reset`, findingSchema),
+    onSuccess: () => invalidate(['findings'], keys.dashboard, keys.resources),
   });
 }
 
@@ -515,6 +581,19 @@ export function useSettingsActions() {
       mutationFn: (input: FixSettings) => put('/api/settings/fix', fixSchema, input),
       onSuccess: (data) => client.setQueryData(keys.fix, data),
     }),
+    developer: useMutation({
+      mutationFn: (input: DeveloperInput) => put('/api/settings/developer', developerSchema, input),
+      onSuccess: (data) => client.setQueryData(keys.developer, data),
+    }),
+    hardened: useMutation({
+      mutationFn: (input: HardenedImagesInput) =>
+        put('/api/settings/hardened-images', hardenedImagesSchema, input),
+      onSuccess: async (data) => {
+        client.setQueryData(keys.hardened, data);
+        // The dashboard card and the application badges depend on this setting.
+        await invalidate(keys.dashboard, keys.resources);
+      },
+    }),
     llm: useMutation({
       mutationFn: (input: LlmInput) => put('/api/settings/llm', llmSchema, input),
       onSuccess: async (data) => {
@@ -538,7 +617,16 @@ export function useGithubActions() {
   const refresh = () => invalidate(keys.github, keys.setup, keys.health, keys.resources);
   return {
     manifest: useMutation({
-      mutationFn: () => post('/api/github/manifest', githubManifestResponseSchema),
+      mutationFn: (input: GithubManifestInput) =>
+        post('/api/github/manifest', githubManifestResponseSchema, input),
+    }),
+    install: useMutation({
+      mutationFn: () => post('/api/github/install', githubInstallLinkSchema),
+    }),
+    allow: useMutation({
+      mutationFn: (allowedAccounts: string[]) =>
+        put('/api/github/access', githubStatusSchema, { allowedAccounts }),
+      onSuccess: refresh,
     }),
     refresh: useMutation({
       mutationFn: () => post('/api/github/refresh', githubStatusSchema),

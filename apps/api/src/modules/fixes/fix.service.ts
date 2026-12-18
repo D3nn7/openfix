@@ -6,11 +6,13 @@ import {
   MAX_FINDINGS_PER_RUN,
   PLATFORM_AUTHORS,
   SEVERITIES,
+  devTraceSchema,
   isRunActive,
   latestReadiness,
   type BulkRunInput,
   type BulkRunResult,
   type CreateRunInput,
+  type DevTrace,
   type Finding,
   type FixSettings,
   type Run,
@@ -19,12 +21,16 @@ import {
   type RunEventRecord,
   type RunStatus,
   type SandboxEntry,
+  type UnfixedFinding,
 } from '@openfix/shared';
 import type { AppConfig } from '../../config/env';
+import type { AnalysisRepo } from '../analysis/analysis.repo';
 import type { Clock } from '../../platform/clock';
 import { AppError, badRequest, conflict, errorMessage } from '../../platform/errors';
 import type { JobQueue } from '../../platform/jobs/queue';
 import type { Logger } from '../../platform/logger';
+import { DEV_TRACE_KEY, MAX_RUN_TRACES, buildTrace } from '../developer/trace';
+import type { AssessmentsRepo } from '../findings/assessments.repo';
 import type { FindingsService } from '../findings/findings.service';
 import {
   assessFixability,
@@ -32,6 +38,7 @@ import {
   type ResourcesService,
 } from '../findings/resources.service';
 import type { GithubPort } from '../github/github.service';
+import { readImageCheck } from '../images/image-check';
 import type { LlmService } from '../llm/llm.service';
 import type { NotificationEmitter } from '../notifications/notifications.service';
 import type { RunBrief } from '../notifications/formatters';
@@ -54,6 +61,7 @@ import {
   buildTaskPrompt,
   coordinatorRules,
   platformRules,
+  rankFindings,
   workerRules,
 } from './prompts';
 import { type RunsRepo, type RunRow } from './runs.repo';
@@ -83,6 +91,10 @@ export interface FixDeps {
   findings: FindingsService;
   resources: ResourcesService;
   runs: RunsRepo;
+  /** Records which findings a run could not fix. */
+  assessments: Pick<AssessmentsRepo, 'upsertMany'>;
+  /** Latest pre-analysis of an application; its summary goes into the task. */
+  analyses: Pick<AnalysisRepo, 'latestRow'>;
   dataDir: string;
   /** Skill catalog for the agents; without it runs work without skills. */
   skills?: Pick<SkillsService, 'forRun'>;
@@ -133,9 +145,20 @@ export class FixService {
       throw badRequest('A run can only fix findings of a single application');
     if (selected.some((finding) => finding.status !== 'open'))
       throw badRequest('Only open findings can be fixed');
+    // Findings an analysis or an earlier run found unfixable are not tried again until they change.
+    const fixableNow = selected.filter((finding) => finding.fixability.state !== 'blocked');
+    if (fixableNow.length === 0) {
+      throw conflict(
+        `These findings cannot be fixed now: ${selected[0]?.fixability.reason ?? 'marked as not fixable'}`,
+      );
+    }
 
     const resource = await resources.get(selected[0]?.resourceId as string);
-    const fixability = assessFixability(resource, await github.accessibleRepos());
+    const fixability = assessFixability(
+      resource,
+      await github.accessibleRepos(),
+      await github.blockedAccounts(),
+    );
     if (!fixability.fixable || !resource.repoFullName)
       throw conflict(fixability.reason ?? 'This application cannot be fixed');
     if (await runs.activeRunForResource(resource.id))
@@ -155,7 +178,7 @@ export class FixService {
         baseBranch,
         workBranch: `${fixSettings.branchPrefix}/${slugify(resource.name)}-${crypto.randomUUID().slice(0, 8)}`,
       },
-      selected.map((finding) => finding.id),
+      fixableNow.map((finding) => finding.id),
     );
     await runs.appendEvent(row.id, {
       type: 'status',
@@ -173,12 +196,23 @@ export class FixService {
       throw badRequest('Some findings do not exist');
 
     const groups = new Map<string, Finding[]>();
+    const unfixable = new Map<string, Finding[]>();
     for (const finding of selected) {
       if (finding.status !== 'open') continue;
-      groups.set(finding.resourceId, [...(groups.get(finding.resourceId) ?? []), finding]);
+      const target = finding.fixability.state === 'blocked' ? unfixable : groups;
+      target.set(finding.resourceId, [...(target.get(finding.resourceId) ?? []), finding]);
     }
 
     const result: BulkRunResult = { runs: [], skipped: [], deferred: 0 };
+    for (const [resourceId, group] of unfixable) {
+      if (groups.has(resourceId)) continue;
+      result.skipped.push({
+        resourceId,
+        resourceName: group[0]?.resourceName ?? 'Unknown application',
+        findingCount: group.length,
+        reason: `Cannot be fixed now: ${group[0]?.fixability.reason ?? 'marked as not fixable'}`,
+      });
+    }
     for (const [resourceId, group] of groups) {
       const ranked = [...group].sort(
         (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
@@ -442,6 +476,11 @@ export class FixService {
     if (!events.some((event) => event.type === 'user' && event.author === OPENFIX_AUTHOR)) {
       const sourceName = findings[0]?.sourceName ?? 'unknown';
       const hasDeploymentContext = await this.writeDeploymentContext(run, resource);
+      const analysis = await this.deps.analyses.latestRow(resource.id);
+      const hardened = await settings.getHardenedImagesRuntime();
+      const imageCheck = hardened.enabled
+        ? readImageCheck(resource.metadata, hardened.registry)
+        : null;
       const prompt = buildTaskPrompt({
         resourceName: resource.name,
         resourceKind: resource.kind,
@@ -452,6 +491,15 @@ export class FixService {
         findings,
         instructions: run.instructions,
         hasDeploymentContext,
+        analysisSummary: analysis?.status === 'completed' ? analysis.summary : null,
+        hardenedImages: hardened.enabled
+          ? {
+              registry: hardened.registry,
+              status: imageCheck?.status ?? null,
+              images: imageCheck?.images.map((image) => image.ref) ?? [],
+              dockerTesting: fixSettings.dockerTesting && this.deps.dockerTest !== undefined,
+            }
+          : null,
       });
       const event: RunEvent = { type: 'user', text: prompt, author: OPENFIX_AUTHOR };
       lastId = await runs.appendEvent(run.id, event);
@@ -471,9 +519,29 @@ export class FixService {
     });
     const systemPrompt = await settings.getSystemPrompt();
     const dockerRunner = fixSettings.dockerTesting ? this.deps.dockerTest : undefined;
+    const hardenedRuntime = await settings.getHardenedImagesRuntime();
+    const registryAuth =
+      hardenedRuntime.enabled && hardenedRuntime.auth
+        ? { registry: hardenedRuntime.registry, ...hardenedRuntime.auth }
+        : undefined;
     const skills = await this.deps.skills?.forRun({ docker: dockerRunner !== undefined });
-    const catalog = skills ? describeCatalog(await skills.catalog()) : '';
+    const skillSummaries = skills ? await skills.catalog() : [];
+    const catalog = skills ? describeCatalog(skillSummaries) : '';
     const skillBlock = catalog ? `\n\n${catalog}` : '';
+    const coordinatorSystem = `${systemPrompt}\n\n${rules}\n\n${coordinatorRules({ interactive })}${skillBlock}`;
+    const workerSystem = `${systemPrompt}\n\n${rules}\n\n${workerRules()}${skillBlock}`;
+    if (await settings.developerMode()) {
+      await this.recordTrace(
+        run.id,
+        buildTrace({
+          capturedAt: this.deps.clock(),
+          llm: llmConfig,
+          prompts: { coordinator: coordinatorSystem, worker: workerSystem },
+          fix: fixSettings,
+          skills: skillSummaries,
+        }),
+      );
+    }
 
     const crew = await runCrew(
       {
@@ -496,6 +564,7 @@ export class FixService {
               runtime: this.deps.runtime,
               runner: dockerRunner,
               buildTimeoutSeconds: Math.max(120, fixSettings.commandTimeoutSeconds),
+              registryAuth,
             })
           : undefined,
         pullOperatorMessages: async () => {
@@ -508,8 +577,8 @@ export class FixService {
         isCancelled: async () => (await runs.get(run.id)).cancelRequested,
       },
       {
-        coordinatorSystem: `${systemPrompt}\n\n${rules}\n\n${coordinatorRules({ interactive })}${skillBlock}`,
-        workerSystem: `${systemPrompt}\n\n${rules}\n\n${workerRules()}${skillBlock}`,
+        coordinatorSystem,
+        workerSystem,
         coordinatorHistory: events,
         maxSteps: fixSettings.maxSteps,
         maxTokens: llmConfig.maxTokens,
@@ -519,6 +588,20 @@ export class FixService {
       },
     );
     await this.afterAgent(run.id, crew, fixSettings, resumeFrom);
+  }
+
+  /** Developer mode: keeps the prompts and settings this phase of the run was given. */
+  private async recordTrace(runId: string, trace: DevTrace): Promise<void> {
+    try {
+      const row = await this.deps.runs.get(runId);
+      const earlier = devTraceSchema.array().safeParse(row.metadata[DEV_TRACE_KEY]);
+      const traces = [...(earlier.success ? earlier.data : []), trace].slice(-MAX_RUN_TRACES);
+      await this.deps.runs.update(runId, {
+        metadata: { ...row.metadata, [DEV_TRACE_KEY]: traces },
+      });
+    } catch (error) {
+      this.deps.logger.warn({ runId, message: errorMessage(error) }, 'could not store run trace');
+    }
   }
 
   /** Puts what the deployment platform knows about the application into the sandbox. */
@@ -576,6 +659,9 @@ export class FixService {
         break;
     }
     await this.deps.runs.update(runId, { summary: outcome.summary });
+    if (outcome.unfixed && outcome.unfixed.length > 0) {
+      await this.recordUnfixed(run, outcome.unfixed);
+    }
     if (outcome.readiness && outcome.readiness.length > 0) {
       await this.deps.runs.appendEvent(runId, { type: 'readiness', items: outcome.readiness });
     }
@@ -600,6 +686,33 @@ export class FixService {
       EXTRA_AWAITING_TTL_MS,
     );
     await this.emitNotification('fix.awaiting_approval', await this.deps.runs.get(runId));
+  }
+
+  /** Findings the coordinator decided not to fix become "cannot be fixed now" with its reason. */
+  private async recordUnfixed(run: RunRow, unfixed: UnfixedFinding[]): Promise<void> {
+    const { runs, findings, assessments } = this.deps;
+    const ranked = rankFindings(await findings.getMany(await runs.findingIdsOf(run.id)));
+    const items: Array<Parameters<typeof assessments.upsertMany>[0][number]> = [];
+    const lines: string[] = [];
+    for (const entry of unfixed) {
+      const finding = ranked[entry.finding - 1];
+      // Only vulnerabilities can be parked: hiding a failed deployment would hide an outage.
+      if (!finding || finding.kind !== 'vulnerability') continue;
+      items.push({
+        findingId: finding.id,
+        resourceId: run.resourceId,
+        verdict: 'blocked',
+        reason: entry.reason,
+        source: 'run',
+      });
+      lines.push(`- ${finding.title}: ${entry.reason}`);
+    }
+    if (items.length === 0) return;
+    await assessments.upsertMany(items);
+    await runs.appendEvent(run.id, {
+      type: 'note',
+      text: `Not fixed, marked as not fixable now:\n${lines.join('\n')}`,
+    });
   }
 
   /**
@@ -659,7 +772,11 @@ export class FixService {
       return;
     }
 
-    const findings = await this.deps.findings.getMany(await deps.runs.findingIdsOf(run.id));
+    const allFindings = await this.deps.findings.getMany(await deps.runs.findingIdsOf(run.id));
+    const notFixed = allFindings.filter(
+      (finding) => finding.fixability.state === 'blocked' && finding.fixability.source === 'run',
+    );
+    const findings = allFindings.filter((finding) => !notFixed.includes(finding));
     const resource = await deps.resources.get(run.resourceId);
     const title =
       findings.length === 1 && findings[0]
@@ -688,6 +805,10 @@ export class FixService {
         })),
         runUrl: `${deps.config.appOrigin}/runs/${run.id}`,
         readiness,
+        notFixed: notFixed.map((finding) => ({
+          title: finding.title,
+          reason: finding.fixability.reason ?? 'Not fixable safely',
+        })),
       }),
       head: run.workBranch,
       base: run.baseBranch,

@@ -1,6 +1,7 @@
 import { extract } from 'tar-stream';
 import type {
   DockerTestRunner,
+  RegistryAuth,
   TestBuildOptions,
   TestBuildOutcome,
   TestRunOptions,
@@ -13,6 +14,7 @@ export interface RecordedBuild {
   buildArgs: Record<string, string>;
   target: string | undefined;
   files: string[];
+  registryAuth: RegistryAuth | undefined;
 }
 
 /** Records what the tools hand to the Docker test runner; the answers are set by the test. */
@@ -59,6 +61,7 @@ export class FakeDockerTestRunner implements DockerTestRunner {
       buildArgs: options.buildArgs,
       target: options.target,
       files: files.sort(),
+      registryAuth: options.registryAuth,
     });
     this.built = this.buildOutcome.ok;
     return this.buildOutcome;

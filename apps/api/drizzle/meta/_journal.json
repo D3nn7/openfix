@@ -22,6 +22,20 @@
       "when": 1796369976562,
       "tag": "0002_silent_bucky",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797577555993,
+      "tag": "0003_clever_namor",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797579641466,
+      "tag": "0004_low_colonel_america",
+      "breakpoints": true
     }
   ]
 }

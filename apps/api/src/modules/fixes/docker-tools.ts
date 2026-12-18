@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { extract, pack } from 'tar-stream';
 import { z } from 'zod';
 import type { ToolDefinition } from '../llm/types';
-import type { DockerTestRunner } from '../sandbox/docker-test';
+import type { DockerTestRunner, RegistryAuth } from '../sandbox/docker-test';
 import { WORKSPACE, type SandboxRuntime } from '../sandbox/sandbox.runtime';
 import { truncateMiddle } from './text';
 import type { ToolResult } from './tools';
@@ -163,6 +163,8 @@ export interface DockerTestingDeps {
   runtime: SandboxRuntime;
   runner: DockerTestRunner;
   buildTimeoutSeconds: number;
+  /** Registry login for pulling hardened base images; used by the builder only. */
+  registryAuth?: RegistryAuth | undefined;
 }
 
 const tailLines = (text: string, count: number): string =>
@@ -212,6 +214,7 @@ export function createDockerTesting(deps: DockerTestingDeps): DockerTesting {
         buildArgs: input.build_args ?? {},
         target: input.target,
         timeoutMs: deps.buildTimeoutSeconds * 1000,
+        registryAuth: deps.registryAuth,
       });
       const log = (count: number): string =>
         `<untrusted_build_log>\n${truncateMiddle(tailLines(result.log, count), 8000)}\n</untrusted_build_log>`;

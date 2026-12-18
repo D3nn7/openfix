@@ -1,5 +1,12 @@
 import path from 'node:path';
-import { MAX_READINESS_ITEMS, readinessItemSchema, type ReadinessItem } from '@openfix/shared';
+import {
+  MAX_READINESS_ITEMS,
+  MAX_VERDICTS,
+  readinessItemSchema,
+  unfixedFindingSchema,
+  type ReadinessItem,
+  type UnfixedFinding,
+} from '@openfix/shared';
 import { z } from 'zod';
 import type { ToolCall, ToolDefinition } from '../llm/types';
 import { WORKSPACE, type SandboxRuntime } from '../sandbox/sandbox.runtime';
@@ -11,7 +18,12 @@ import { truncateMiddle } from './text';
 export interface ToolResult {
   output: string;
   isError: boolean;
-  finish?: { success: boolean; summary: string; readiness?: ReadinessItem[] };
+  finish?: {
+    success: boolean;
+    summary: string;
+    readiness?: ReadinessItem[];
+    unfixed?: UnfixedFinding[];
+  };
 }
 
 export interface ToolExecutor {
@@ -70,6 +82,7 @@ const listInput = z.object({
 const finishInput = z.object({ success: z.boolean(), summary: z.string().min(1) });
 const coordinatorFinishInput = finishInput.extend({
   readiness: z.array(readinessItemSchema).max(MAX_READINESS_ITEMS).optional(),
+  unfixed: z.array(unfixedFindingSchema).max(MAX_VERDICTS).optional(),
 });
 const readSkillInput = z.object({
   name: z.string().trim().min(1).max(80),
@@ -144,13 +157,13 @@ const BASE_DEFINITIONS: ToolDefinition[] = [
   },
 ];
 
-const byName = (name: string): ToolDefinition => {
+export const byName = (name: string): ToolDefinition => {
   const found = BASE_DEFINITIONS.find((definition) => definition.name === name);
   if (!found) throw new Error(`Unknown tool definition: ${name}`);
   return found;
 };
 
-const READ_SKILL_DEFINITION: ToolDefinition = {
+export const READ_SKILL_DEFINITION: ToolDefinition = {
   name: 'read_skill',
   description:
     'Load a skill (playbook) from the skill catalog in your instructions: returns its instructions, or one of its extra files when `file` is given. Load a skill when its description matches your task.',
@@ -230,6 +243,19 @@ const COORDINATOR_DEFINITIONS: ToolDefinition[] = [
             required: ['check', 'status'],
           },
         },
+        unfixed: {
+          type: 'array',
+          description:
+            'Vulnerabilities from the task that you deliberately did not fix because they cannot be fixed safely in this repository (for example the fixed version needs a major upgrade of a parent package, or only a peer-dependency override would help). One entry per finding with its number from the task and the concrete reason. The platform shows them as not fixable and does not retry them.',
+          items: {
+            type: 'object',
+            properties: {
+              finding: { type: 'integer', description: 'Number of the finding in the task.' },
+              reason: { type: 'string', description: 'One or two sentences, concrete.' },
+            },
+            required: ['finding', 'reason'],
+          },
+        },
       },
       required: ['success', 'summary'],
     },
@@ -257,9 +283,9 @@ export function resolveSandboxPath(input: string, access: 'read' | 'write' = 'wr
   return resolved;
 }
 
-type Handlers = Record<string, (input: unknown) => Promise<ToolResult>>;
+export type Handlers = Record<string, (input: unknown) => Promise<ToolResult>>;
 
-function buildExecutor(definitions: ToolDefinition[], handlers: Handlers): ToolExecutor {
+export function buildExecutor(definitions: ToolDefinition[], handlers: Handlers): ToolExecutor {
   return {
     definitions: () => definitions,
     async execute(call) {
@@ -282,7 +308,7 @@ function buildExecutor(definitions: ToolDefinition[], handlers: Handlers): ToolE
   };
 }
 
-function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
+export function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
   const { runtime, sandbox } = context;
 
   const readFile = async (raw: unknown): Promise<ToolResult> => {
@@ -381,7 +407,7 @@ function createFileHandlers(context: Pick<ToolContext, 'runtime' | 'sandbox'>) {
   return { readFile, writeFile, editFile, listFiles };
 }
 
-function createReadSkill(skills: SkillReader): (raw: unknown) => Promise<ToolResult> {
+export function createReadSkill(skills: SkillReader): (raw: unknown) => Promise<ToolResult> {
   return async (raw) => {
     const input = readSkillInput.parse(raw);
     const catalog = await skills.catalog();
@@ -409,11 +435,11 @@ function createReadSkill(skills: SkillReader): (raw: unknown) => Promise<ToolRes
   };
 }
 
-export function createWorkerTools(context: ToolContext): ToolExecutor {
+export function createBashHandler(
+  context: Pick<ToolContext, 'runtime' | 'sandbox' | 'commandTimeoutSeconds'>,
+): (raw: unknown) => Promise<ToolResult> {
   const { runtime, sandbox } = context;
-  const files = createFileHandlers(context);
-
-  const bash = async (raw: unknown): Promise<ToolResult> => {
+  return async (raw) => {
     const input = bashInput.parse(raw);
     const seconds = Math.min(
       input.timeout_seconds ?? context.commandTimeoutSeconds,
@@ -434,6 +460,11 @@ export function createWorkerTools(context: ToolContext): ToolExecutor {
       isError: result.exitCode !== 0,
     };
   };
+}
+
+export function createWorkerTools(context: ToolContext): ToolExecutor {
+  const files = createFileHandlers(context);
+  const bash = createBashHandler(context);
 
   const { docker } = context;
   const definitions = [
@@ -508,6 +539,7 @@ export function createCoordinatorTools(context: CoordinatorToolContext): ToolExe
             success: input.success,
             summary: input.summary,
             ...(input.readiness ? { readiness: input.readiness } : {}),
+            ...(input.unfixed ? { unfixed: input.unfixed } : {}),
           },
         };
       },

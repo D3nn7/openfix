@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { FindingsService } from '../findings/findings.service';
 import type { RunsRepo } from '../fixes/runs.repo';
 import type { GithubService } from '../github/github.service';
+import type { ImageCheckService } from '../images/image-check.service';
 import type { NotificationService } from '../notifications/notifications.service';
 import type { SandboxRuntime } from '../sandbox/sandbox.runtime';
 import type { SettingsService } from '../settings/settings.service';
@@ -26,6 +27,7 @@ export class DashboardService {
     private readonly github: GithubService,
     private readonly notifications: NotificationService,
     private readonly runtime: SandboxRuntime,
+    private readonly images: Pick<ImageCheckService, 'summary'>,
   ) {}
 
   async overview(): Promise<Dashboard> {
@@ -49,6 +51,8 @@ export class DashboardService {
     return {
       openBySeverity: await this.findings.openCountsBySeverity(),
       awaitingFix: await this.findings.awaitingFixCount(),
+      notFixable: await this.findings.notFixableCounts(),
+      hardenedImages: await this.images.summary(),
       resources: { total: total?.value ?? 0, excluded: excluded?.value ?? 0 },
       runs: {
         active: (await this.runs.countActive()) + (awaiting?.value ?? 0),

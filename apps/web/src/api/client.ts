@@ -81,6 +81,40 @@ export const patch = <S extends z.ZodType>(path: string, schema: S, body: unknow
 export const del = <S extends z.ZodType>(path: string, schema: S) =>
   request('DELETE', path, schema);
 
+/** The file name from a Content-Disposition header, or the fallback. Never contains a path. */
+export function filenameFrom(header: string | null, fallback: string): string {
+  const match = /filename="?([^";]+)"?/i.exec(header ?? '');
+  const name = match?.[1]?.split(/[\\/]/).pop()?.trim();
+  return name ? name : fallback;
+}
+
+/** Fetches a file from the API with the session cookie and hands it to the browser as a download. */
+export async function download(path: string, fallbackName = 'openfix-export.json'): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(path, { credentials: 'same-origin' });
+  } catch {
+    throw new ApiError('Cannot reach the OpenFix API', 0, 'network');
+  }
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const parsed = apiErrorSchema.safeParse(payload);
+    if (response.status === 401) unauthorizedHandler?.();
+    throw parsed.success
+      ? new ApiError(parsed.data.error.message, response.status, parsed.data.error.code)
+      : new ApiError(`Request failed (${response.status})`, response.status, 'unknown');
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filenameFrom(response.headers.get('content-disposition'), fallbackName);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : 'Something went wrong';
 }

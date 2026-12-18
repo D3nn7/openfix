@@ -49,7 +49,8 @@ export class AutofixService {
     const byResource = new Map<string, Finding[]>();
     for (const finding of open) {
       if (blocked.has(finding.id) || !meetsSeverity(finding.severity, config.minSeverity)) continue;
-      if (isNoFix(finding.kind, finding.details)) continue;
+      if (isNoFix(finding.kind, finding.details) || finding.fixability.state === 'blocked')
+        continue;
       byResource.set(finding.resourceId, [...(byResource.get(finding.resourceId) ?? []), finding]);
     }
 

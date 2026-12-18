@@ -2,6 +2,7 @@ import type {
   BulkFindingAction,
   BulkFindingResult,
   Finding,
+  FindingFixability,
   FindingKind,
   FindingQuery,
   FindingStatus,
@@ -10,11 +11,25 @@ import type {
 import { and, desc, eq, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
-import { findings, fixRunFindings, fixRuns, resources, sources } from '../../platform/db/schema';
+import {
+  findingAssessments,
+  findings,
+  fixRunFindings,
+  fixRuns,
+  resources,
+  sources,
+} from '../../platform/db/schema';
 import { conflict, notFound } from '../../platform/errors';
 import type { SourceSnapshot } from '../sources/source';
 import { ingestSnapshot, type IngestResult } from './ingest';
-import { isNoFix, neededCondition, noFixCondition, type FindingPolicy } from './no-fix';
+import {
+  blockedCondition,
+  isNoFix,
+  neededCondition,
+  noFixCondition,
+  upstreamNoFixCondition,
+  type FindingPolicy,
+} from './no-fix';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_RUN_STATUSES = sql`('queued', 'provisioning', 'running', 'finalizing', 'awaiting_approval', 'waiting')`;
@@ -61,6 +76,13 @@ export class FindingsService {
     const rows = await this.baseQuery().where(inArray(findings.id, ids));
     const separate = await this.policy.separateNoFix();
     return rows.map((row) => toDto(row, separate));
+  }
+
+  /** Forgets what is known about fixing a finding so the next analysis or run looks at it again. */
+  async resetFixability(id: string): Promise<Finding> {
+    await this.get(id);
+    await this.db.delete(findingAssessments).where(eq(findingAssessments.findingId, id));
+    return this.get(id);
   }
 
   async setStatus(
@@ -135,15 +157,26 @@ export class FindingsService {
     return counts;
   }
 
-  /** Open vulnerabilities that wait for an upstream fix; 0 while the setting is off. */
+  /** Open vulnerabilities that cannot be fixed now, by reason; all 0 while the setting is off. */
+  async notFixableCounts(): Promise<{ noUpstreamFix: number; blocked: number }> {
+    if (!(await this.policy.separateNoFix())) return { noUpstreamFix: 0, blocked: 0 };
+    const count = async (condition: SQL): Promise<number> => {
+      const [row] = await this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(findings)
+        .innerJoin(resources, eq(resources.id, findings.resourceId))
+        .where(and(eq(findings.status, 'open'), eq(resources.excluded, false), condition));
+      return row?.count ?? 0;
+    };
+    const noUpstreamFix = await count(upstreamNoFixCondition());
+    const blocked = await count(sql`(${blockedCondition()} and not ${upstreamNoFixCondition()})`);
+    return { noUpstreamFix, blocked };
+  }
+
+  /** Open vulnerabilities that cannot be fixed now; 0 while the setting is off. */
   async awaitingFixCount(): Promise<number> {
-    if (!(await this.policy.separateNoFix())) return 0;
-    const [row] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(findings)
-      .innerJoin(resources, eq(resources.id, findings.resourceId))
-      .where(and(eq(findings.status, 'open'), eq(resources.excluded, false), noFixCondition()));
-    return row?.count ?? 0;
+    const counts = await this.notFixableCounts();
+    return counts.noUpstreamFix + counts.blocked;
   }
 
   private baseQuery() {
@@ -164,6 +197,10 @@ export class FindingsService {
         lastSeenAt: findings.lastSeenAt,
         resolvedAt: findings.resolvedAt,
         mutedUntil: findings.mutedUntil,
+        verdict: findingAssessments.verdict,
+        verdictReason: findingAssessments.reason,
+        verdictPlan: findingAssessments.plan,
+        verdictSource: findingAssessments.source,
         activeRunId: sql<string | null>`(
           select fr.id from ${fixRunFindings} frf
           join ${fixRuns} fr on fr.id = frf.run_id
@@ -173,7 +210,8 @@ export class FindingsService {
       })
       .from(findings)
       .innerJoin(resources, eq(resources.id, findings.resourceId))
-      .innerJoin(sources, eq(sources.id, findings.sourceId));
+      .innerJoin(sources, eq(sources.id, findings.sourceId))
+      .leftJoin(findingAssessments, eq(findingAssessments.findingId, findings.id));
   }
 }
 
@@ -194,9 +232,33 @@ interface FindingJoinRow {
   resolvedAt: Date | null;
   mutedUntil: Date | null;
   activeRunId: string | null;
+  verdict: string | null;
+  verdictReason: string | null;
+  verdictPlan: string | null;
+  verdictSource: string | null;
+}
+
+function fixabilityOf(row: FindingJoinRow): FindingFixability {
+  if (isNoFix(row.kind, row.details)) {
+    return {
+      state: 'no_upstream_fix',
+      reason: 'No fixed version has been released yet',
+      plan: null,
+      source: 'upstream',
+    };
+  }
+  const source = row.verdictSource === 'run' ? 'run' : 'analysis';
+  if (row.kind === 'vulnerability' && row.verdict === 'blocked') {
+    return { state: 'blocked', reason: row.verdictReason, plan: row.verdictPlan, source };
+  }
+  if (row.kind === 'vulnerability' && row.verdict === 'fixable') {
+    return { state: 'fixable', reason: row.verdictReason, plan: row.verdictPlan, source };
+  }
+  return { state: 'unknown', reason: null, plan: null, source: null };
 }
 
 function toDto(row: FindingJoinRow, separateNoFix: boolean): Finding {
+  const fixability = fixabilityOf(row);
   return {
     id: row.id,
     sourceId: row.sourceId,
@@ -213,7 +275,9 @@ function toDto(row: FindingJoinRow, separateNoFix: boolean): Finding {
     lastSeenAt: row.lastSeenAt.toISOString(),
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
     mutedUntil: row.mutedUntil?.toISOString() ?? null,
-    awaitingFix: separateNoFix && isNoFix(row.kind, row.details),
+    awaitingFix:
+      separateNoFix && (fixability.state === 'no_upstream_fix' || fixability.state === 'blocked'),
+    fixability,
     activeRunId: row.activeRunId,
   };
 }

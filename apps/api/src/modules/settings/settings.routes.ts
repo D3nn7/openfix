@@ -1,7 +1,11 @@
 import {
   autofixSchema,
+  developerInputSchema,
+  developerSchema,
   findingsSettingsSchema,
   fixSchema,
+  hardenedImagesInputSchema,
+  hardenedImagesSchema,
   llmInputSchema,
   llmSchema,
   llmTestResultSchema,
@@ -44,6 +48,15 @@ export const settingsRoutes: FastifyPluginAsyncZod<{ container: Container }> = a
     (request) => settings.setFindings(request.body),
   );
 
+  app.get('/api/settings/developer', { schema: { response: { 200: developerSchema } } }, () =>
+    settings.getDeveloper(),
+  );
+  app.put(
+    '/api/settings/developer',
+    { schema: { body: developerInputSchema, response: { 200: developerSchema } } },
+    (request) => settings.setDeveloper(request.body),
+  );
+
   app.get('/api/settings/fix', { schema: { response: { 200: fixSchema } } }, () =>
     settings.getFix(),
   );
@@ -51,6 +64,17 @@ export const settingsRoutes: FastifyPluginAsyncZod<{ container: Container }> = a
     '/api/settings/fix',
     { schema: { body: fixSchema, response: { 200: fixSchema } } },
     (request) => settings.setFix(request.body),
+  );
+
+  app.get(
+    '/api/settings/hardened-images',
+    { schema: { response: { 200: hardenedImagesSchema } } },
+    () => settings.getHardenedImages(),
+  );
+  app.put(
+    '/api/settings/hardened-images',
+    { schema: { body: hardenedImagesInputSchema, response: { 200: hardenedImagesSchema } } },
+    (request) => settings.setHardenedImages(request.body),
   );
 
   app.get('/api/settings/llm', { schema: { response: { 200: llmSchema } } }, () =>

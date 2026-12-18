@@ -14,6 +14,10 @@ const applicationSchema = z.looseObject({
   git_repository: z.string().nullish(),
   git_branch: z.string().nullish(),
   build_pack: z.string().nullish(),
+  base_directory: z.string().nullish(),
+  dockerfile_location: z.string().nullish(),
+  docker_registry_image_name: z.string().nullish(),
+  docker_registry_image_tag: z.string().nullish(),
   fqdn: z.string().nullish(),
 });
 export type CoolifyApplication = z.infer<typeof applicationSchema>;

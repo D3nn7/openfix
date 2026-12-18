@@ -2,7 +2,7 @@ import type { FindingKind, Severity } from '@openfix/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
-import { findings, resources } from '../../platform/db/schema';
+import { findingAssessments, findings, resources } from '../../platform/db/schema';
 import type { RawFinding, SourceSnapshot } from '../sources/source';
 import { isNoFix } from './no-fix';
 
@@ -171,6 +171,7 @@ export async function ingestSnapshot(
         continue;
       }
       if (row.status === 'resolved') {
+        await tx.delete(findingAssessments).where(eq(findingAssessments.findingId, row.id));
         const [updated] = await tx
           .update(findings)
           .set({
@@ -188,6 +189,8 @@ export async function ingestSnapshot(
           .returning();
         if (updated) reopened.push(toBrief(updated));
       } else if (hasChanged(row, raw)) {
+        // A verdict is only true for the facts it was made on (version, fixed version, severity).
+        await tx.delete(findingAssessments).where(eq(findingAssessments.findingId, row.id));
         const [updated] = await tx
           .update(findings)
           .set({

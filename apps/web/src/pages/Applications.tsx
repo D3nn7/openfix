@@ -1,7 +1,7 @@
 import type { Finding, Resource, Run } from '@openfix/shared';
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -13,11 +13,25 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useFindings, useResourceActions, useResources, useRuns } from '../api/hooks';
+import {
+  useFindings,
+  useHardenedImages,
+  useResourceActions,
+  useResources,
+  useRuns,
+} from '../api/hooks';
+import { ApplicationDialog } from '../forms/ApplicationDialog';
 import { ExcludeDialog } from '../forms/ExcludeDialog';
+import {
+  IMAGE_STATUS_LABEL,
+  IMAGE_STATUS_TONE,
+  analysisLabel,
+  imageSummary,
+} from '../lib/fixability';
 import { relativeTime } from '../lib/format';
 import { RESOURCE_KIND_LABEL, countBySeverity, statusTone } from '../lib/resource';
 import {
+  Button,
   EmptyState,
   PageHead,
   QueryBoundary,
@@ -28,7 +42,7 @@ import {
   linkClass,
 } from '../ui';
 
-type Filter = 'all' | 'findings' | 'excluded';
+type Filter = 'all' | 'findings' | 'excluded' | 'not-hardened';
 
 function matches(filter: Filter, resource: Resource): boolean {
   switch (filter) {
@@ -36,6 +50,8 @@ function matches(filter: Filter, resource: Resource): boolean {
       return resource.openFindings > 0;
     case 'excluded':
       return resource.excluded;
+    case 'not-hardened':
+      return resource.imageCheck !== null && resource.imageCheck.status !== 'hardened';
     default:
       return true;
   }
@@ -48,8 +64,14 @@ export function ApplicationsPage() {
   const { mutate: updateResource, isPending } = useResourceActions();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [params] = useSearchParams();
+  const hardened = useHardenedImages();
+  const imagesOn = hardened.data?.enabled === true;
+  const [filter, setFilter] = useState<Filter>(
+    params.get('images') === 'not-hardened' ? 'not-hardened' : 'all',
+  );
   const [excluding, setExcluding] = useState<Resource | null>(null);
+  const [inspecting, setInspecting] = useState<string | null>(null);
 
   const severityByResource = useMemo(() => {
     const groups = new Map<string, Finding[]>();
@@ -67,12 +89,14 @@ export function ApplicationsPage() {
   }, [runs.data]);
 
   const all = resources.data ?? [];
+  const activeFilter: Filter = filter === 'not-hardened' && !imagesOn ? 'all' : filter;
   const rows = all
-    .filter((resource) => matches(filter, resource))
+    .filter((resource) => matches(activeFilter, resource))
     .filter((resource) =>
       `${resource.name} ${resource.repoFullName ?? ''}`.toLowerCase().includes(query.toLowerCase()),
     )
     .sort((a, b) => b.openFindings - a.openFindings || a.name.localeCompare(b.name));
+  const inspected = all.find((resource) => resource.id === inspecting) ?? null;
   const excludedCount = all.filter((resource) => resource.excluded).length;
 
   return (
@@ -93,11 +117,12 @@ export function ApplicationsPage() {
         </InputGroup>
         <Segmented
           label="Filter applications"
-          value={filter}
+          value={activeFilter}
           onChange={setFilter}
           items={[
             { id: 'all', label: 'All' },
             { id: 'findings', label: 'With findings' },
+            ...(imagesOn ? [{ id: 'not-hardened' as const, label: 'Not hardened' }] : []),
             {
               id: 'excluded',
               label: (
@@ -134,6 +159,7 @@ export function ApplicationsPage() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-5">Application</TableHead>
                   <TableHead>Open findings</TableHead>
+                  <TableHead className="hidden md:table-cell">Analysis</TableHead>
                   <TableHead className="hidden lg:table-cell">Last run</TableHead>
                   <TableHead className="pr-5 text-right">Fixes</TableHead>
                 </TableRow>
@@ -143,6 +169,7 @@ export function ApplicationsPage() {
                   const lastRun = lastRunByResource.get(resource.id);
                   const counts = severityByResource.get(resource.id) ?? {};
                   const blocked = !resource.excluded && !resource.fixable;
+                  const analysis = analysisLabel(resource.analysisEnabled, resource.analysis);
                   return (
                     <TableRow
                       key={resource.id}
@@ -167,6 +194,37 @@ export function ApplicationsPage() {
                             {resource.repoFullName ?? RESOURCE_KIND_LABEL[resource.kind]}
                           </span>
                         </div>
+                        {imagesOn && resource.kind === 'application' ? (
+                          <div className="mt-1 text-xs">
+                            {resource.imageCheck ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex cursor-help items-center gap-1.5 text-muted-foreground">
+                                    <StatusDot
+                                      tone={IMAGE_STATUS_TONE[resource.imageCheck.status]}
+                                    />
+                                    {IMAGE_STATUS_LABEL[resource.imageCheck.status]}
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>{imageSummary(resource.imageCheck)}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <span className="text-muted-foreground">Images not checked yet</span>
+                            )}
+                          </div>
+                        ) : null}
+                        <Button
+                          small
+                          variant="ghost"
+                          className="-ml-2 mt-1 h-7 px-2 text-xs text-muted-foreground"
+                          aria-label={`Details of ${resource.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setInspecting(resource.id);
+                          }}
+                        >
+                          Details
+                        </Button>
                       </TableCell>
                       <TableCell className="whitespace-normal">
                         {resource.openFindings > 0 ? (
@@ -179,6 +237,12 @@ export function ApplicationsPage() {
                             {`+${resource.awaitingFix} waiting for a fix`}
                           </p>
                         ) : null}
+                      </TableCell>
+                      <TableCell className="hidden whitespace-normal md:table-cell">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <StatusDot tone={analysis.tone} />
+                          {analysis.text}
+                        </span>
                       </TableCell>
                       <TableCell className="hidden lg:table-cell">
                         {lastRun ? (
@@ -238,6 +302,9 @@ export function ApplicationsPage() {
         )}
       </QueryBoundary>
       {excluding ? <ExcludeDialog resource={excluding} onClose={() => setExcluding(null)} /> : null}
+      {inspected ? (
+        <ApplicationDialog resource={inspected} onClose={() => setInspecting(null)} />
+      ) : null}
     </>
   );
 }

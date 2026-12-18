@@ -7,7 +7,7 @@ import {
   type RunStatus,
   type SandboxState,
 } from '@openfix/shared';
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, notInArray, sql } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
 import { fixRunFindings, fixRuns, resources, runEvents } from '../../platform/db/schema';
@@ -52,6 +52,19 @@ export class RunsRepo {
       .select({ run: fixRuns, resourceName: resources.name })
       .from(fixRuns)
       .innerJoin(resources, eq(resources.id, fixRuns.resourceId))
+      .orderBy(desc(fixRuns.createdAt))
+      .limit(limit);
+    const links = await this.findingIdsOfMany(rows.map((row) => row.run.id));
+    return rows.map((row) => toRunDto(row.run, row.resourceName, links.get(row.run.id) ?? []));
+  }
+
+  /** Runs created since `since`, newest first. */
+  async listSince(since: Date, limit: number): Promise<Run[]> {
+    const rows = await this.db
+      .select({ run: fixRuns, resourceName: resources.name })
+      .from(fixRuns)
+      .innerJoin(resources, eq(resources.id, fixRuns.resourceId))
+      .where(gte(fixRuns.createdAt, since))
       .orderBy(desc(fixRuns.createdAt))
       .limit(limit);
     const links = await this.findingIdsOfMany(rows.map((row) => row.run.id));
@@ -112,6 +125,18 @@ export class RunsRepo {
           event: parsed.data,
         });
       }
+    }
+    return records;
+  }
+
+  /** Every event of a run with its id and time, oldest first. */
+  async allEventRecords(runId: string): Promise<RunEventRecord[]> {
+    const records: RunEventRecord[] = [];
+    for (let after = 0; ;) {
+      const batch = await this.eventsAfter(runId, after, 500);
+      records.push(...batch);
+      if (batch.length < 500) break;
+      after = batch[batch.length - 1]?.id ?? after;
     }
     return records;
   }

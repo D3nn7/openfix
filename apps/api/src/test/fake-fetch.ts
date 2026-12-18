@@ -1,14 +1,16 @@
 import type { FetchFn } from '../platform/http/request';
 
-export type RouteResult =
-  unknown | Response | (() => unknown | Response | Promise<unknown | Response>);
-
 export interface RecordedRequest {
   url: string;
   method: string;
   headers: Record<string, string>;
   body: unknown;
 }
+
+export type RouteResult =
+  | unknown
+  | Response
+  | ((request: RecordedRequest) => unknown | Response | Promise<unknown | Response>);
 
 export interface FakeFetch {
   fetch: FetchFn;
@@ -37,7 +39,8 @@ export function createFakeFetch(initial: Record<string, RouteResult> = {}): Fake
       }
     }
     const method = (init?.method ?? 'GET').toUpperCase();
-    requests.push({ url: url.toString(), method, headers, body });
+    const recorded: RecordedRequest = { url: url.toString(), method, headers, body };
+    requests.push(recorded);
 
     const key = `${method} ${url.pathname}`;
     const keyWithQuery = `${method} ${url.pathname}${url.search}`;
@@ -45,7 +48,10 @@ export function createFakeFetch(initial: Record<string, RouteResult> = {}): Fake
     if (route === undefined) {
       return new Response(JSON.stringify({ message: `no fake route for ${key}` }), { status: 404 });
     }
-    const resolved = typeof route === 'function' ? await (route as () => unknown)() : route;
+    const resolved =
+      typeof route === 'function'
+        ? await (route as (request: RecordedRequest) => unknown)(recorded)
+        : route;
     if (resolved instanceof Response) return resolved;
     if (typeof resolved === 'string') return new Response(resolved, { status: 200 });
     return new Response(JSON.stringify(resolved), {

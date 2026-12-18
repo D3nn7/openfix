@@ -77,6 +77,16 @@ export class DockerodeTestRunner implements DockerTestRunner {
         dockerfile: options.dockerfile,
         buildargs: options.buildArgs,
         ...(options.target ? { target: options.target } : {}),
+        ...(options.registryAuth
+          ? {
+              registryconfig: {
+                [options.registryAuth.registry]: {
+                  username: options.registryAuth.username,
+                  password: options.registryAuth.password,
+                },
+              },
+            }
+          : {}),
         labels,
         networkmode: names.network,
         rm: true,

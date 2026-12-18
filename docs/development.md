@@ -57,6 +57,8 @@ pnpm dev:infra:down   # stop the containers, keep all data
 pnpm dev:reset        # stop and delete containers, volumes and apps/api/data, then onboard again
 pnpm verify           # typecheck, lint, format check, tests, build
 pnpm test             # tests only
+pnpm --filter @openfix/api cli reset-admin-password --generate   # recover the admin password (add --offline with the embedded DB)
+OPENFIX_DEVELOPER_MODE=true pnpm dev   # keep prompts and transcripts, enable exports (or Settings → Developer)
 pnpm --filter @openfix/api exec vitest run src/modules/fixes   # one folder
 pnpm db:generate      # after editing apps/api/src/platform/db/schema
 ```

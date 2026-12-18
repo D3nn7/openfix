@@ -13,6 +13,8 @@ export class AppError extends Error {
 export const notFound = (what: string): AppError =>
   new AppError('not_found', `${what} not found`, 404);
 
+export const forbidden = (message: string): AppError => new AppError('forbidden', message, 403);
+
 export const conflict = (message: string): AppError => new AppError('conflict', message, 409);
 
 export const badRequest = (message: string, details?: unknown): AppError =>

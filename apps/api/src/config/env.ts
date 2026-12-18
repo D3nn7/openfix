@@ -5,6 +5,8 @@ const envSchema = z.object({
   OPENFIX_ROLE: z.enum(['api', 'worker', 'all']).default('all'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  /** Switches developer mode on regardless of the stored setting (set it on api and worker). */
+  OPENFIX_DEVELOPER_MODE: z.stringbool().default(false),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().min(1).optional(),
   DATA_DIR: z.string().min(1).default('./data'),

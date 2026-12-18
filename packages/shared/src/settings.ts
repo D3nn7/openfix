@@ -58,6 +58,63 @@ export const DEFAULT_FIX: FixSettings = {
   dockerTesting: true,
 };
 
+export const DEFAULT_HARDENED_REGISTRY = 'dhi.io';
+
+const registryHostSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(253)
+  .regex(
+    /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/,
+    'Host name only, for example dhi.io (no https:// and no path)',
+  );
+
+export const hardenedImagesInputSchema = z
+  .object({
+    enabled: z.boolean(),
+    /** Registry that serves the hardened images. Docker Hardened Images by default. */
+    registry: registryHostSchema,
+    /** Optional: account for registries that need a login (dhi.io does). */
+    username: z.string().trim().max(200),
+    /** Password or access token. Stored encrypted and never returned. */
+    password: z.string().min(1).max(1000).optional(),
+    clearPassword: z.boolean().optional(),
+  })
+  .refine((value) => !value.password || value.username.length > 0, {
+    path: ['username'],
+    message: 'Enter the user name that belongs to the password',
+  });
+export type HardenedImagesInput = z.infer<typeof hardenedImagesInputSchema>;
+
+export const hardenedImagesSchema = z.object({
+  enabled: z.boolean(),
+  registry: z.string(),
+  username: z.string(),
+  hasPassword: z.boolean(),
+});
+export type HardenedImagesSettings = z.infer<typeof hardenedImagesSchema>;
+export const DEFAULT_HARDENED_IMAGES: Omit<HardenedImagesSettings, 'hasPassword'> = {
+  enabled: false,
+  registry: DEFAULT_HARDENED_REGISTRY,
+  username: '',
+};
+
+/** Developer mode: capture more detail about runs and analyses and allow exporting it. */
+export const developerInputSchema = z.object({ enabled: z.boolean() });
+export type DeveloperInput = z.infer<typeof developerInputSchema>;
+
+export const developerSchema = z.object({
+  /** Effective state: the stored setting or the environment override. */
+  enabled: z.boolean(),
+  /** Switched on by OPENFIX_DEVELOPER_MODE; the stored setting cannot turn it off then. */
+  forcedByEnv: z.boolean(),
+  /** What is stored, so the UI can show the toggle while the environment forces the mode on. */
+  stored: z.boolean(),
+});
+export type DeveloperSettings = z.infer<typeof developerSchema>;
+
 export const LLM_PROVIDERS = ['anthropic', 'openai'] as const;
 export const llmProviderSchema = z.enum(LLM_PROVIDERS);
 export type LlmProvider = z.infer<typeof llmProviderSchema>;
@@ -131,20 +188,41 @@ export const githubAppSchema = z.object({
   htmlUrl: z.string(),
 });
 
+export const GITHUB_ACCOUNT_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+export const githubAccountSchema = z
+  .string()
+  .trim()
+  .regex(GITHUB_ACCOUNT_PATTERN, 'Not a valid GitHub user or organization name');
+
 export const githubInstallationSchema = z.object({
   id: z.number().int(),
   account: z.string(),
+  accountType: z.enum(['user', 'organization']),
   repositorySelection: z.enum(['all', 'selected']),
   htmlUrl: z.string(),
+  /** OpenFix only uses repositories of allowed accounts. */
+  allowed: z.boolean(),
 });
+
+export type GithubInstallation = z.infer<typeof githubInstallationSchema>;
 
 export const githubStatusSchema = z.object({
   configured: z.boolean(),
   app: githubAppSchema.nullable(),
   installUrl: z.string().nullable(),
+  /** False for apps connected before the allowlist existed: every installation is used. */
+  restricted: z.boolean(),
   installations: z.array(githubInstallationSchema),
 });
 export type GithubStatus = z.infer<typeof githubStatusSchema>;
+
+export const githubManifestInputSchema = z.object({
+  /** Create the app under this organization instead of the user. */
+  organization: githubAccountSchema.optional(),
+  /** A public app can be installed on other organizations; the allowlist decides which are used. */
+  public: z.boolean().default(true),
+});
+export type GithubManifestInput = z.infer<typeof githubManifestInputSchema>;
 
 export const githubManifestResponseSchema = z.object({
   postUrl: z.string(),
@@ -152,6 +230,13 @@ export const githubManifestResponseSchema = z.object({
   state: z.string(),
 });
 export type GithubManifestResponse = z.infer<typeof githubManifestResponseSchema>;
+
+export const githubInstallLinkSchema = z.object({ url: z.string() });
+
+export const githubAccessInputSchema = z.object({
+  allowedAccounts: z.array(githubAccountSchema).max(100),
+});
+export type GithubAccessInput = z.infer<typeof githubAccessInputSchema>;
 
 export const componentStatusSchema = z.object({
   id: z.string(),

@@ -31,6 +31,8 @@ export const resources = pgTable(
     gitBranch: text('git_branch'),
     excluded: boolean('excluded').notNull().default(false),
     excludeReason: text('exclude_reason'),
+    /** Run the AI pre-analysis for this application when it changes. */
+    analysisEnabled: boolean('analysis_enabled').notNull().default(true),
     metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
     firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),

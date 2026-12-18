@@ -1,4 +1,4 @@
-import type { AgentName, ReadinessItem, RunEvent } from '@openfix/shared';
+import type { AgentName, ReadinessItem, RunEvent, UnfixedFinding } from '@openfix/shared';
 import { errorMessage } from '../../platform/errors';
 import type { LlmClient, LlmMessage } from '../llm/types';
 import { compactMessages, OPENFIX_AUTHOR } from './conversation';
@@ -32,7 +32,13 @@ export interface AgentConfig {
 }
 
 export type AgentOutcome =
-  | { kind: 'finished'; success: boolean; summary: string; readiness?: ReadinessItem[] }
+  | {
+      kind: 'finished';
+      success: boolean;
+      summary: string;
+      readiness?: ReadinessItem[];
+      unfixed?: UnfixedFinding[];
+    }
   | { kind: 'replied'; text: string }
   | { kind: 'yielded'; steps: number; lastText: string }
   | { kind: 'cancelled' }
@@ -135,6 +141,7 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
           success: result.finish.success,
           summary: result.finish.summary,
           ...(result.finish.readiness ? { readiness: result.finish.readiness } : {}),
+          ...(result.finish.unfixed ? { unfixed: result.finish.unfixed } : {}),
         };
       }
     }

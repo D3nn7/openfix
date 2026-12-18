@@ -2,9 +2,10 @@ import { advisoryIdOf, vulnerabilityReferences, type Finding } from '@openfix/sh
 import { ExternalLink, ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { useAdvisory } from '../../api/hooks';
+import { useAdvisory, useResetFixability } from '../../api/hooks';
 import { detailBool, detailNumber, detailString, formatEpss, safeHttpUrl } from '../../lib/finding';
-import { Spinner, linkClass } from '../../ui';
+import { FIXABILITY_SOURCE_LABEL } from '../../lib/fixability';
+import { Button, Spinner, linkClass, useToast } from '../../ui';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -27,6 +28,50 @@ function ExternalAnchor({ href, children }: { href: string; children: ReactNode 
       <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
     </a>
   );
+}
+
+/** What the pre-analysis or a fix run found out about fixing this vulnerability. */
+function FixabilityNote({ finding }: { finding: Finding }) {
+  const reset = useResetFixability();
+  const toast = useToast();
+  const { state, reason, plan, source } = finding.fixability;
+  if (state === 'blocked') {
+    return (
+      <div className="grid gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+        <p className="font-medium">Cannot be fixed right now</p>
+        {reason ? <p className="whitespace-pre-line">{reason}</p> : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {source ? <span>{FIXABILITY_SOURCE_LABEL[source]}</span> : null}
+          <Button
+            small
+            loading={reset.isPending}
+            onClick={() =>
+              void reset
+                .mutateAsync(finding.id)
+                .then(() => toast.success('The next analysis or fix run looks at it again'))
+            }
+          >
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (state === 'fixable' && (plan || reason)) {
+    return (
+      <div className="grid gap-1 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
+        <p className="font-medium">Pre-analysis: can be fixed</p>
+        {reason ? <p className="text-muted-foreground">{reason}</p> : null}
+        {plan ? (
+          <p>
+            <span className="text-muted-foreground">Plan: </span>
+            {plan}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+  return null;
 }
 
 function VulnerabilityDetails({ finding }: { finding: Finding }) {
@@ -76,6 +121,8 @@ function VulnerabilityDetails({ finding }: { finding: Finding }) {
           {finding.summary}
         </p>
       )}
+
+      <FixabilityNote finding={finding} />
 
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
         <Fact label="Package">

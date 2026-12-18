@@ -1,10 +1,13 @@
 import path from 'node:path';
 import type { SourceType } from '@openfix/shared';
 import type { AppConfig } from './config/env';
+import { AnalysisRepo } from './modules/analysis/analysis.repo';
+import { AnalysisService } from './modules/analysis/analysis.service';
 import { AuthService } from './modules/auth/auth.service';
 import { CheckService } from './modules/checks/check.service';
 import { CheckScheduler } from './modules/checks/scheduler';
 import { DashboardService } from './modules/dashboard/dashboard.service';
+import { AssessmentsRepo } from './modules/findings/assessments.repo';
 import { FindingsService } from './modules/findings/findings.service';
 import { ResourcesService } from './modules/findings/resources.service';
 import { AutofixService } from './modules/fixes/autofix.service';
@@ -13,6 +16,7 @@ import { CliGitClient, type GitClient } from './modules/fixes/git.client';
 import { RunsRepo } from './modules/fixes/runs.repo';
 import { GithubApi } from './modules/github/github.client';
 import { GithubService } from './modules/github/github.service';
+import { ImageCheckService } from './modules/images/image-check.service';
 import { LlmService } from './modules/llm/llm.service';
 import { AppriseClient, type NotificationTransport } from './modules/notifications/apprise.client';
 import { NotificationService } from './modules/notifications/notifications.service';
@@ -39,6 +43,7 @@ import {
   OsvAdvisoryLookup,
   type AdvisoryLookup,
 } from './modules/findings/advisory.service';
+import { ExportService } from './modules/developer/export.service';
 import { SettingsStore } from './platform/settings/settings.store';
 
 export interface ContainerDeps {
@@ -78,6 +83,10 @@ export interface Container {
   findings: FindingsService;
   advisories: AdvisoryService;
   resources: ResourcesService;
+  assessments: AssessmentsRepo;
+  analysisRepo: AnalysisRepo;
+  analysis: AnalysisService;
+  images: ImageCheckService;
   checks: CheckService;
   scheduler: CheckScheduler;
   runtime: SandboxRuntime;
@@ -87,6 +96,7 @@ export interface Container {
   fixes: FixService;
   autofix: AutofixService;
   dashboard: DashboardService;
+  developer: ExportService;
 }
 
 export function createContainer(deps: ContainerDeps): Container {
@@ -94,7 +104,9 @@ export function createContainer(deps: ContainerDeps): Container {
   const clock = deps.clock ?? systemClock;
   const fetchFn = deps.fetch ?? fetch;
   const store = new SettingsStore(db, box);
-  const settings = new SettingsService(store);
+  const settings = new SettingsService(store, {
+    developerForced: config.env.OPENFIX_DEVELOPER_MODE,
+  });
   const auth = new AuthService(db, clock);
   const queue = new JobQueue(db, clock);
   const notifications = new NotificationService(
@@ -123,7 +135,10 @@ export function createContainer(deps: ContainerDeps): Container {
     clock,
     logger,
   );
-  const resources = new ResourcesService(db, github, settings);
+  const assessments = new AssessmentsRepo(db, clock);
+  const analysisRepo = new AnalysisRepo(db, clock);
+  const resources = new ResourcesService(db, github, settings, settings, analysisRepo);
+  const images = new ImageCheckService(db, clock, logger, settings, github, github);
   const checks = new CheckService(db, clock, logger, sources, findings, notifications, settings);
   const llm = new LlmService(settings, fetchFn);
   const runtime =
@@ -150,6 +165,7 @@ export function createContainer(deps: ContainerDeps): Container {
     config.env.GITHUB_WEB_URL,
   );
   const skills = new SkillsService(externalSkills);
+  const git = deps.git ?? new CliGitClient();
   const fixes = new FixService({
     config,
     clock,
@@ -158,12 +174,14 @@ export function createContainer(deps: ContainerDeps): Container {
     github,
     llm,
     runtime,
-    git: deps.git ?? new CliGitClient(),
+    git,
     notifications,
     queue,
     findings,
     resources,
     runs,
+    assessments,
+    analyses: analysisRepo,
     dataDir: path.resolve(config.env.DATA_DIR),
     skills,
     deployment: sources,
@@ -181,7 +199,25 @@ export function createContainer(deps: ContainerDeps): Container {
     fixes,
     notifications,
   );
+  const analysis = new AnalysisService({
+    config,
+    clock,
+    logger,
+    settings,
+    github,
+    llm,
+    runtime,
+    git,
+    queue,
+    findings,
+    resources,
+    repo: analysisRepo,
+    assessments,
+    skills,
+    dataDir: path.resolve(config.env.DATA_DIR),
+  });
   checks.onIngested(async () => {
+    await analysis.evaluate();
     await autofix.evaluate();
   });
 
@@ -204,6 +240,10 @@ export function createContainer(deps: ContainerDeps): Container {
     findings,
     advisories,
     resources,
+    assessments,
+    analysisRepo,
+    analysis,
+    images,
     checks,
     scheduler: new CheckScheduler(clock, sources, settings, queue, logger),
     runtime,
@@ -212,6 +252,15 @@ export function createContainer(deps: ContainerDeps): Container {
     externalSkills,
     fixes,
     autofix,
+    developer: new ExportService({
+      clock,
+      settings,
+      runs,
+      analyses: analysisRepo,
+      assessments,
+      findings,
+      resources,
+    }),
     dashboard: new DashboardService(
       db,
       clock,
@@ -222,6 +271,7 @@ export function createContainer(deps: ContainerDeps): Container {
       github,
       notifications,
       runtime,
+      images,
     ),
   };
 }
