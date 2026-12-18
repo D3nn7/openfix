@@ -194,4 +194,79 @@ describe('runAgent', () => {
     expect(outcome.kind).toBe('error');
     expect(outcome.kind === 'error' && outcome.message).toContain('script exhausted');
   });
+
+  describe('step budget', () => {
+    const budgetTools: ToolExecutor = {
+      definitions: () => [
+        { name: 'bash', description: 'run', inputSchema: {} },
+        { name: 'finish', description: 'end', inputSchema: {} },
+      ],
+      async execute(call) {
+        if (call.name === 'finish') {
+          return { output: 'ok', isError: false, finish: { success: true, summary: 'done' } };
+        }
+        return { output: 'ran', isError: false };
+      },
+    };
+    const bash = (id: string): Partial<LlmResponse> => ({
+      toolCalls: [toolCall(id, 'bash')],
+      stopReason: 'tool_use',
+    });
+
+    it('tells the agent to wrap up and offers only the finish tool on the last step', async () => {
+      const llm = scriptedLlm([
+        bash('1'),
+        bash('2'),
+        bash('3'),
+        bash('4'),
+        { toolCalls: [toolCall('5', 'finish')], stopReason: 'tool_use' },
+      ]);
+      const { deps } = harness(llm, { tools: budgetTools });
+      const outcome = await runAgent(deps, { ...config, maxSteps: 5, wrapUpSteps: 3 });
+      expect(outcome.kind).toBe('finished');
+
+      const toolsOf = (index: number) => llm.requests[index]?.tools.map((tool) => tool.name);
+      expect(toolsOf(0)).toEqual(['bash', 'finish']);
+      expect(toolsOf(3)).toEqual(['bash', 'finish']);
+      expect(toolsOf(4)).toEqual(['finish']);
+
+      const userTexts = (index: number) =>
+        (llm.requests[index]?.messages ?? []).flatMap((message) =>
+          message.role === 'user' ? [message.text] : [],
+        );
+      expect(userTexts(1).some((text) => text.includes('3 steps are left'))).toBe(false);
+      expect(userTexts(2).some((text) => text.includes('3 steps are left'))).toBe(true);
+      expect(userTexts(3).filter((text) => text.includes('steps are left'))).toHaveLength(1);
+      expect(userTexts(4).some((text) => text.includes('last step'))).toBe(true);
+    });
+
+    it('does nothing unless the budget is requested', async () => {
+      const llm = scriptedLlm([
+        bash('1'),
+        bash('2'),
+        { toolCalls: [toolCall('3', 'finish')], stopReason: 'tool_use' },
+      ]);
+      const { deps } = harness(llm, { tools: budgetTools });
+      await runAgent(deps, { ...config, maxSteps: 3 });
+      expect(llm.requests.every((request) => request.tools.length === 2)).toBe(true);
+      expect(
+        llm.requests
+          .flatMap((request) => request.messages)
+          .some((message) => message.role === 'user' && message.text.includes('Budget')),
+      ).toBe(false);
+    });
+
+    it('keeps all tools when the finish tool is not among them', async () => {
+      const llm = scriptedLlm([bash('1'), bash('2')]);
+      const { deps } = harness(llm, {
+        tools: {
+          ...budgetTools,
+          definitions: () => [{ name: 'bash', description: 'run', inputSchema: {} }],
+        },
+      });
+      const outcome = await runAgent(deps, { ...config, maxSteps: 2, wrapUpSteps: 1 });
+      expect(outcome).toEqual({ kind: 'max_steps' });
+      expect(llm.requests[1]?.tools.map((tool) => tool.name)).toEqual(['bash']);
+    });
+  });
 });

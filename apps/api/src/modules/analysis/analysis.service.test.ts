@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { analysisExportSchema } from '@openfix/shared';
+import { DEFAULT_FIX, analysisExportSchema } from '@openfix/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findings, resourceAnalyses, resources } from '../../platform/db/schema';
 import { createTestApp, type TestApp } from '../../test/app';
@@ -345,6 +345,161 @@ describe('pre-analysis', () => {
     expect(await runtime.state('openfix-analysis-deadbeef')).toBe('missing');
     expect((await ctx.container.analysisRepo.get(stuck.id)).status).toBe('failed');
   });
+  describe('findings of the built image', () => {
+    const IMAGE = {
+      package: 'sudo',
+      packageType: 'deb',
+      installedVersion: '1.9.15',
+      fixedIn: '1.9.16',
+      fixAvailable: true,
+    };
+
+    const addFinding = async (fingerprint: string, details: Record<string, unknown>) => {
+      const [row] = await ctx.handle.db.select().from(findings);
+      const [resource] = await ctx.handle.db
+        .select()
+        .from(resources)
+        .where(eq(resources.id, resourceId));
+      await ingestSnapshot(ctx.handle.db, ctx.container.clock, row?.sourceId ?? '', {
+        scope: 'security',
+        resources: [{ externalId: resource?.externalId ?? '', kind: 'application', name: 'Shop' }],
+        resourcesComplete: false,
+        findings: [
+          {
+            resourceExternalId: resource?.externalId ?? '',
+            kind: 'vulnerability',
+            fingerprint,
+            severity: 'critical',
+            title: `CVE-2025-1 in ${String(details['package'])}`,
+            summary: 'Fixed upstream',
+            details,
+          },
+        ],
+        coverage: {},
+        warnings: [],
+      });
+      const rows = await ctx.handle.db.select().from(findings);
+      return rows.find((item) => item.fingerprint === fingerprint)?.id ?? '';
+    };
+
+    it('judges them itself and shows the agent only the dependencies of the repository', async () => {
+      const imageId = await addFinding('vulnerability:shop:CVE-2025-1:sudo', IMAGE);
+      await call('POST', `/api/resources/${resourceId}/analysis`);
+      await runJobs();
+
+      const analysis = await latest();
+      expect(analysis).toMatchObject({
+        status: 'completed',
+        findingCount: 2,
+        fixable: 0,
+        blocked: 2,
+      });
+      expect(analysis.summary).toContain('1 finding comes from the built image');
+
+      const image = (await call('GET', `/api/findings/${imageId}`)).json();
+      expect(image.fixability).toMatchObject({
+        state: 'blocked',
+        source: 'analysis',
+        reason: expect.stringContaining('deb package of the built image'),
+      });
+
+      const task = llm.requests[0]?.messages[0];
+      const text = task?.role === 'user' ? task.text : '';
+      expect(text).toContain('package=lodash');
+      expect(text).not.toContain('package=sudo');
+      expect(text).toContain('1 further finding comes from the built image');
+    });
+
+    it('needs no sandbox and no model when only image findings are left', async () => {
+      await ctx.handle.db
+        .update(findings)
+        .set({ details: IMAGE })
+        .where(eq(findings.id, findingId));
+      useLlm([]);
+      await call('POST', `/api/resources/${resourceId}/analysis`);
+      await runJobs();
+
+      expect(await latest()).toMatchObject({ status: 'completed', fixable: 0, blocked: 1 });
+      expect(llm.requests).toHaveLength(0);
+      expect(runtime.created).toHaveLength(0);
+      expect((await call('GET', `/api/findings/${findingId}`)).json().fixability.state).toBe(
+        'blocked',
+      );
+    });
+
+    it('keeps those verdicts when the agent fails afterwards', async () => {
+      const imageId = await addFinding('vulnerability:shop:CVE-2025-1:sudo', IMAGE);
+      useLlm([new Error('LLM exploded')]);
+      await call('POST', `/api/resources/${resourceId}/analysis`);
+      await runJobs();
+
+      expect(await latest()).toMatchObject({ status: 'failed' });
+      expect((await call('GET', `/api/findings/${imageId}`)).json().fixability.state).toBe(
+        'blocked',
+      );
+      // The lodash finding got no verdict and is looked at again next time.
+      expect((await call('GET', `/api/findings/${findingId}`)).json().fixability.state).toBe(
+        'unknown',
+      );
+    });
+
+    it('leaves them to the agent when the repository builds its own image', async () => {
+      const withDocker = path.join(root, `docker-${crypto.randomUUID()}`);
+      git(root, 'clone', '-q', remote, withDocker);
+      await writeFile(path.join(withDocker, 'Dockerfile'), 'FROM node:22\n');
+      git(withDocker, 'add', '.');
+      git(withDocker, 'commit', '-q', '-m', 'add Dockerfile');
+      const dockerRemote = path.join(root, `docker-remote-${crypto.randomUUID()}.git`);
+      git(root, 'init', '-q', '--bare', '-b', 'main', dockerRemote);
+      git(withDocker, 'push', '-q', dockerRemote, 'main');
+      vi.spyOn(ctx.container.github, 'cloneUrl').mockReturnValue(`file://${dockerRemote}`);
+
+      const imageId = await addFinding('vulnerability:shop:CVE-2025-1:sudo', IMAGE);
+      useLlm([
+        conclude([
+          // Ranked by severity: the critical image finding comes first.
+          { finding: 1, verdict: 'fixable', reason: 'Base image', plan: 'Bump node:22 to 22.23' },
+          { finding: 2, verdict: 'blocked', reason: 'Pinned by a parent package.' },
+        ]),
+      ]);
+      await call('POST', `/api/resources/${resourceId}/analysis`);
+      await runJobs();
+
+      const task = llm.requests[0]?.messages[0];
+      expect(task?.role === 'user' && task.text).toContain('package=sudo');
+      expect((await call('GET', `/api/findings/${imageId}`)).json().fixability.state).toBe(
+        'fixable',
+      );
+    });
+  });
+
+  describe('step budget', () => {
+    it('asks the agent to wrap up and still gets a result from a long investigation', async () => {
+      await ctx.container.settings.setFix({ ...DEFAULT_FIX, maxSteps: 6 });
+      useLlm([
+        toolStep('b1', 'bash', { command: 'ls' }),
+        toolStep('b2', 'bash', { command: 'ls' }),
+        toolStep('b3', 'bash', { command: 'ls' }),
+        toolStep('b4', 'bash', { command: 'ls' }),
+        toolStep('b5', 'bash', { command: 'ls' }),
+        conclude([{ finding: 1, verdict: 'blocked', reason: 'Pinned by a parent package.' }]),
+      ]);
+      await call('POST', `/api/resources/${resourceId}/analysis`);
+      await runJobs();
+
+      expect(await latest()).toMatchObject({ status: 'completed', blocked: 1 });
+      const system = llm.requests[0]?.system ?? '';
+      expect(system).toContain('you have 6 turns in total');
+      const last = llm.requests[5];
+      expect(last?.tools.map((tool) => tool.name)).toEqual(['conclude']);
+      const texts = (last?.messages ?? []).flatMap((message) =>
+        message.role === 'user' ? [message.text] : [],
+      );
+      expect(texts.some((text) => text.includes('steps are left'))).toBe(true);
+      expect(texts.some((text) => text.includes('last step'))).toBe(true);
+    });
+  });
+
   describe('developer mode', () => {
     const analysisId = async (): Promise<string> => {
       const [row] = await ctx.handle.db.select().from(resourceAnalyses);
@@ -376,6 +531,8 @@ describe('pre-analysis', () => {
       expect(response.statusCode).toBe(200);
       const bundle = analysisExportSchema.parse(response.json());
       expect(bundle.trace?.trace.model).toMatchObject({ model: 'test-model', provider: 'openai' });
+      // The agent really gets 40 turns, whatever the general step setting says.
+      expect(bundle.trace?.trace.limits.maxSteps).toBe(40);
       expect(bundle.trace?.trace.prompts['analysis']).toContain('Your role: analysis agent');
       expect(bundle.trace?.trace.skills.map((skill) => skill.name)).toContain(
         'openfix-dependency-fixes',

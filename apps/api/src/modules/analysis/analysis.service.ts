@@ -24,6 +24,7 @@ import type { SkillsService } from '../skills/skills.service';
 import { buildTrace, TranscriptRecorder } from '../developer/trace';
 import { toAnalysis, type AnalysisRepo } from './analysis.repo';
 import { createAnalysisTools, type AnalysisConclusion } from './analysis-tools';
+import { hasImageBuildConfig, splitImageFindings } from './image-findings';
 import { MAX_ANALYZED, analysisRules, buildAnalysisPrompt } from './prompts';
 
 export const ANALYSIS_JOB = 'analysis_run';
@@ -57,6 +58,8 @@ const FAILURE_COOLDOWN_MS = 6 * HOUR_MS;
 const DEADLINE_MS = 25 * 60 * 1000;
 const STALE_MS = 2 * HOUR_MS;
 const MAX_ANALYSIS_STEPS = 40;
+/** Turns before the end at which the agent is told to wrap up. */
+const WRAP_UP_STEPS = 5;
 
 type SkipReason = string;
 
@@ -169,7 +172,7 @@ export class AnalysisService {
       resourceId,
       trigger,
       inputHash,
-      findingCount: Math.min(candidates.length, MAX_ANALYZED),
+      findingCount: candidates.length,
     });
     await queue.enqueue(ANALYSIS_JOB, { analysisId: row.id } satisfies AnalysisJobPayload, {
       dedupeKey: `analysis:${row.id}`,
@@ -205,16 +208,15 @@ export class AnalysisService {
     sandbox: string,
     recorder: TranscriptRecorder | null,
   ): Promise<{ summary: string; fixable: number; blocked: number }> {
-    const { settings, llm, github, git, runtime, config, resources, findings } = this.deps;
+    const { settings, llm, github, git, runtime, config, resources } = this.deps;
     const resource = await resources.get(resourceId);
     if (!resource.repoFullName) throw new Error('No GitHub repository linked');
     const fixSettings = await settings.getFix();
     const { client, config: llmConfig } = await llm.resolve();
 
-    const candidates = (await this.candidates(resourceId)).slice(0, MAX_ANALYZED);
+    const candidates = await this.candidates(resourceId);
     if (candidates.length === 0)
       return { summary: 'There was nothing left to analyse.', fixable: 0, blocked: 0 };
-    const ranked = rankFindings(candidates);
 
     const baseBranch =
       resource.gitBranch ?? (await github.repoInfo(resource.repoFullName)).defaultBranch;
@@ -228,6 +230,27 @@ export class AnalysisService {
       dir: workspace,
       depth: 1,
     });
+
+    // Findings of the built image cannot be fixed without a Dockerfile: judge them here, so the
+    // agent's steps go to the dependencies of the repository, and keep the verdicts even if the
+    // agent fails later.
+    const split = splitImageFindings(candidates, {
+      hasImageBuildConfig: await hasImageBuildConfig(workspace),
+    });
+    const { image } = split;
+    // The cap applies to what the agent has to research; the rest follows with the next analysis.
+    const rest = split.rest.slice(0, MAX_ANALYZED);
+    const imageVerdicts = await this.storeVerdicts(
+      resourceId,
+      analysisId,
+      image.map(({ finding, reason }) => ({ finding, verdict: 'blocked' as const, reason })),
+    );
+    const imageNote = image.length
+      ? `${image.length} ${image.length === 1 ? 'finding comes' : 'findings come'} from the built image and cannot be fixed in the repository, which has no Dockerfile or builder configuration.`
+      : '';
+    if (rest.length === 0) {
+      return { summary: imageNote, fixable: 0, blocked: imageVerdicts.blocked };
+    }
 
     await runtime.ensureReady(config.env.SANDBOX_IMAGE, config.env.SANDBOX_NETWORK);
     await runtime.remove(sandbox);
@@ -247,16 +270,19 @@ export class AnalysisService {
     let conclusion: AnalysisConclusion | null = null;
     const deadline = this.deps.clock().getTime() + DEADLINE_MS;
 
+    const maxSteps = Math.min(fixSettings.maxSteps, MAX_ANALYSIS_STEPS);
     const system = `${await settings.getSystemPrompt()}\n\n${analysisRules({
       repoFullName: resource.repoFullName,
       baseBranch,
       commandTimeoutSeconds: fixSettings.commandTimeoutSeconds,
+      maxSteps,
     })}${catalog ? `\n\n${catalog}` : ''}`;
     const task = buildAnalysisPrompt({
       resourceName: resource.name,
       repoFullName: resource.repoFullName,
       baseBranch,
-      findings: ranked,
+      findings: rest,
+      judgedByPlatform: image.length,
     });
     if (recorder) {
       recorder.setTrace(
@@ -264,7 +290,7 @@ export class AnalysisService {
           capturedAt: this.deps.clock(),
           llm: llmConfig,
           prompts: { analysis: system },
-          fix: fixSettings,
+          fix: { ...fixSettings, maxSteps },
           skills: skillSummaries,
         }),
       );
@@ -293,10 +319,11 @@ export class AnalysisService {
       {
         system,
         history: [{ role: 'user', text: task }],
-        maxSteps: Math.min(fixSettings.maxSteps, MAX_ANALYSIS_STEPS),
+        maxSteps,
         maxTokens: llmConfig.maxTokens,
         temperature: llmConfig.temperature,
         finishTool: 'conclude',
+        wrapUpSteps: WRAP_UP_STEPS,
       },
     );
 
@@ -306,32 +333,65 @@ export class AnalysisService {
     const result = conclusion as AnalysisConclusion | null;
     if (!result) throw new Error('The analysis ended without a result');
 
-    const assessments: AssessmentInput[] = [];
+    const agentVerdicts = await this.storeVerdicts(
+      resourceId,
+      analysisId,
+      result.verdicts.flatMap((verdict) => {
+        const finding = rest[verdict.finding - 1];
+        return finding
+          ? [
+              {
+                finding,
+                verdict: verdict.verdict,
+                reason: verdict.reason,
+                plan: verdict.plan ?? null,
+              },
+            ]
+          : [];
+      }),
+    );
+    return {
+      summary: [imageNote, result.summary].filter(Boolean).join(' '),
+      fixable: agentVerdicts.fixable,
+      blocked: agentVerdicts.blocked + imageVerdicts.blocked,
+    };
+  }
+
+  /** Stores verdicts for findings that are still open and unjudged; returns what was kept. */
+  private async storeVerdicts(
+    resourceId: string,
+    analysisId: string,
+    verdicts: Array<{
+      finding: Finding;
+      verdict: 'fixable' | 'blocked';
+      reason: string;
+      plan?: string | null;
+    }>,
+  ): Promise<{ fixable: number; blocked: number }> {
     const seen = new Set<string>();
-    for (const verdict of result.verdicts) {
-      const finding = ranked[verdict.finding - 1];
-      if (!finding || seen.has(finding.id)) continue;
-      seen.add(finding.id);
+    const assessments: AssessmentInput[] = [];
+    for (const item of verdicts) {
+      if (seen.has(item.finding.id)) continue;
+      seen.add(item.finding.id);
       assessments.push({
-        findingId: finding.id,
+        findingId: item.finding.id,
         resourceId,
-        verdict: verdict.verdict,
-        reason: verdict.reason,
-        plan: verdict.plan ?? null,
+        verdict: item.verdict,
+        reason: item.reason,
+        plan: item.plan ?? null,
         source: 'analysis',
         analysisId,
       });
     }
     // A finding that was fixed or changed while the analysis ran must not get a stale verdict.
     const stillOpen = new Set(
-      (await findings.getMany(assessments.map((item) => item.findingId)))
+      (await this.deps.findings.getMany(assessments.map((item) => item.findingId)))
         .filter((finding) => finding.status === 'open' && finding.fixability.state === 'unknown')
         .map((finding) => finding.id),
     );
     const accepted = assessments.filter((item) => stillOpen.has(item.findingId));
     await this.deps.assessments.upsertMany(accepted);
     return {
-      summary: result.summary,
       fixable: accepted.filter((item) => item.verdict === 'fixable').length,
       blocked: accepted.filter((item) => item.verdict === 'blocked').length,
     };
