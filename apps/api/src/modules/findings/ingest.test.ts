@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase } from '../../test/db';
 import type { DatabaseHandle } from '../../platform/db/client';
-import { findings, resources, sources } from '../../platform/db/schema';
+import { findingAssessments, findings, resources, sources } from '../../platform/db/schema';
 import type { RawFinding, SourceSnapshot } from '../sources/source';
 import { ingestSnapshot } from './ingest';
 
@@ -199,5 +199,116 @@ describe('ingestSnapshot', () => {
       gitBranch: 'main',
       status: 'running:healthy',
     });
+  });
+});
+
+describe('verdicts across refreshes', () => {
+  // Same key order as the Coolify mapper; Postgres jsonb stores the keys in another order.
+  const details = {
+    vulnerabilityId: 'CVE-2025-1',
+    aliases: ['GHSA-x'],
+    advisoryTitle: null,
+    package: 'lodash',
+    packageType: 'npm',
+    installedVersion: '4.17.0',
+    fixedIn: '4.17.21',
+    fixAvailable: true,
+    image: 'img:1',
+    knownExploited: false,
+    epss: 0.1,
+    cvss: 7.5,
+    advisoryUrl: null,
+  };
+  const fingerprint = 'vulnerability:v:CVE-2025-1';
+
+  const refresh = (next: Record<string, unknown>, severity: RawFinding['severity'] = 'high') =>
+    ingestSnapshot(
+      handle.db,
+      clock,
+      sourceId,
+      snapshot({
+        resources: [{ externalId: 'v', kind: 'application', name: 'app-v' }],
+        findings: [
+          {
+            resourceExternalId: 'v',
+            kind: 'vulnerability',
+            fingerprint,
+            severity,
+            title: 'CVE-2025-1 in lodash 4.17.0',
+            summary: 'Fixed in 4.17.21.',
+            details: next,
+          },
+        ],
+      }),
+    );
+
+  const verdictCount = async (): Promise<number> => {
+    const [row] = await handle.db
+      .select()
+      .from(findings)
+      .where(eq(findings.fingerprint, fingerprint));
+    return (
+      await handle.db
+        .select()
+        .from(findingAssessments)
+        .where(eq(findingAssessments.findingId, row?.id ?? ''))
+    ).length;
+  };
+
+  beforeAll(async () => {
+    await refresh(details);
+    const [row] = await handle.db
+      .select()
+      .from(findings)
+      .where(eq(findings.fingerprint, fingerprint));
+    await handle.db.insert(findingAssessments).values({
+      findingId: row?.id ?? '',
+      resourceId: row?.resourceId ?? '',
+      verdict: 'blocked',
+      reason: 'Pinned by a parent package.',
+      source: 'analysis',
+      updatedAt: clock(),
+    });
+  });
+
+  it('keeps the verdict when the same facts arrive again', async () => {
+    await refresh(details);
+    await refresh({ ...details });
+    expect(await verdictCount()).toBe(1);
+  });
+
+  it('keeps the verdict when only scores drift, and stores the new scores', async () => {
+    await refresh({ ...details, epss: 0.4, cvss: 8.1, knownExploited: true });
+    expect(await verdictCount()).toBe(1);
+    const [row] = await handle.db
+      .select()
+      .from(findings)
+      .where(eq(findings.fingerprint, fingerprint));
+    expect(row?.details).toMatchObject({ epss: 0.4, cvss: 8.1, knownExploited: true });
+  });
+
+  it('drops the verdict when a fact it rests on changes', async () => {
+    await refresh({ ...details, epss: 0.4, cvss: 8.1, knownExploited: true, fixedIn: '4.18.0' });
+    expect(await verdictCount()).toBe(0);
+  });
+
+  it('drops the verdict when the severity changes', async () => {
+    await handle.db.insert(findingAssessments).values({
+      findingId:
+        (await handle.db.select().from(findings).where(eq(findings.fingerprint, fingerprint)))[0]
+          ?.id ?? '',
+      resourceId:
+        (await handle.db.select().from(findings).where(eq(findings.fingerprint, fingerprint)))[0]
+          ?.resourceId ?? '',
+      verdict: 'blocked',
+      reason: 'Again.',
+      source: 'analysis',
+      updatedAt: clock(),
+    });
+    await refresh(
+      { ...details, fixedIn: '4.18.0', epss: 0.4, cvss: 8.1, knownExploited: true },
+      'critical',
+    );
+    expect(await verdictCount()).toBe(0);
   });
 });

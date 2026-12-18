@@ -2,6 +2,7 @@ import type { FindingKind, Severity } from '@openfix/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Clock } from '../../platform/clock';
 import type { Database } from '../../platform/db/client';
+import { sameJson } from '../../platform/json';
 import { findingAssessments, findings, resources } from '../../platform/db/schema';
 import type { RawFinding, SourceSnapshot } from '../sources/source';
 import { isNoFix } from './no-fix';
@@ -48,7 +49,28 @@ function hasChanged(row: FindingRow, raw: RawFinding): boolean {
     row.severity !== raw.severity ||
     row.title !== raw.title ||
     row.summary !== raw.summary ||
-    JSON.stringify(row.details) !== JSON.stringify(raw.details)
+    !sameJson(row.details, raw.details)
+  );
+}
+
+/**
+ * Facts a fixability verdict was made on. Scores that drift on their own (EPSS, CVSS, known
+ * exploited) are left out on purpose: a verdict that is dropped by every refresh sends the whole
+ * application through the pre-analysis again, over and over.
+ */
+const VERDICT_FACTS = [
+  'package',
+  'packageType',
+  'installedVersion',
+  'fixedIn',
+  'fixAvailable',
+  'image',
+] as const;
+
+function verdictOutdated(row: FindingRow, raw: RawFinding): boolean {
+  return (
+    row.severity !== raw.severity ||
+    VERDICT_FACTS.some((key) => !sameJson(row.details[key], raw.details[key]))
   );
 }
 
@@ -190,7 +212,9 @@ export async function ingestSnapshot(
         if (updated) reopened.push(toBrief(updated));
       } else if (hasChanged(row, raw)) {
         // A verdict is only true for the facts it was made on (version, fixed version, severity).
-        await tx.delete(findingAssessments).where(eq(findingAssessments.findingId, row.id));
+        if (verdictOutdated(row, raw)) {
+          await tx.delete(findingAssessments).where(eq(findingAssessments.findingId, row.id));
+        }
         const [updated] = await tx
           .update(findings)
           .set({
