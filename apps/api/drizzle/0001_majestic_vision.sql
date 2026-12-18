@@ -1,0 +1,1 @@
+ALTER TABLE "findings" ADD COLUMN "muted_until" timestamp with time zone;
