@@ -29,6 +29,11 @@ export interface AgentConfig {
   interactive?: boolean;
   /** Name of the tool that ends the agent's task (`finish` for the coordinator, `report` for the worker). */
   finishTool?: string;
+  /**
+   * Opt-in step budget: this many steps before the end the agent is told to wrap up, and on the
+   * last step only the finish tool is offered, so a long investigation still delivers a result.
+   */
+  wrapUpSteps?: number;
 }
 
 export type AgentOutcome =
@@ -62,6 +67,9 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
     await deps.emit({ type: 'user', text, author: OPENFIX_AUTHOR, agent });
   };
 
+  const wrapUpAt =
+    config.wrapUpSteps !== undefined ? Math.min(config.wrapUpSteps, config.maxSteps - 1) : 0;
+
   for (let step = 0; step < config.maxSteps; step += 1) {
     if (await deps.isCancelled()) return { kind: 'cancelled' };
     if (deps.shouldYield && (await deps.shouldYield())) {
@@ -69,12 +77,26 @@ export async function runAgent(deps: AgentDeps, config: AgentConfig): Promise<Ag
     }
     for (const text of await deps.pullUserMessages()) messages.push({ role: 'user', text });
 
+    const remaining = config.maxSteps - step;
+    const lastStep = config.wrapUpSteps !== undefined && remaining === 1;
+    if (wrapUpAt > 1 && remaining === wrapUpAt) {
+      await say(
+        `Budget: ${remaining} steps are left. Stop investigating, call ${finishTool} within the next few steps and report what you found. Say what you could not check instead of searching further.`,
+      );
+    } else if (lastStep) {
+      await say(
+        `This is your last step. Only ${finishTool} is available now: call it with what you know.`,
+      );
+    }
+    const available = deps.tools.definitions();
+    const finishOnly = lastStep ? available.filter((tool) => tool.name === finishTool) : [];
+
     let response;
     try {
       response = await deps.llm.complete({
         system: config.system,
         messages: compactMessages(messages, maxContext),
-        tools: deps.tools.definitions(),
+        tools: finishOnly.length > 0 ? finishOnly : available,
         maxTokens: config.maxTokens,
         temperature: config.temperature,
       });
