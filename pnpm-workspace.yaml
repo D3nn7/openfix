@@ -7,3 +7,8 @@ allowBuilds:
   cpu-features: false
   protobufjs: false
   ssh2: false
+
+# Dev tools pin old esbuild versions (GHSA-67mh-4wv8-2f99, GHSA-g7r4-m6w7-qqqr).
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12
+  'tsup>esbuild': ^0.28.2

@@ -12,6 +12,8 @@ const envSchema = z.object({
   DATA_DIR: z.string().min(1).default('./data'),
   SECRET_KEY: z.string().min(1).optional(),
   APP_URL: z.url().default('http://localhost:8080'),
+  /** Reverse proxies in front of the API. Only their X-Forwarded-For entries are believed. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   APPRISE_URL: z.url().default('http://apprise:8000'),
   DOCKER_PROXY_HOST: z.string().default('docker-proxy'),
   DOCKER_PROXY_PORT: z.coerce.number().int().default(2375),

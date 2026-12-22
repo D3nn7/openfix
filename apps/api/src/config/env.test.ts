@@ -6,6 +6,7 @@ describe('loadConfig', () => {
     const config = loadConfig({});
     expect(config.env.OPENFIX_ROLE).toBe('all');
     expect(config.env.PORT).toBe(3000);
+    expect(config.env.TRUST_PROXY_HOPS).toBe(0);
     expect(config.cookieSecure).toBe(false);
   });
 

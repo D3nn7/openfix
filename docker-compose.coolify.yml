@@ -29,6 +29,7 @@ services:
       - DATA_DIR=/data
       - SECRET_KEY=${SECRET_KEY:-}
       - APP_URL=${SERVICE_URL_WEB}
+      - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-2}
       - APPRISE_URL=http://apprise:8000
       - DOCKER_PROXY_HOST=docker-proxy
       - DOCKER_PROXY_PORT=2375
@@ -71,6 +72,7 @@ services:
       - DATA_DIR=/data
       - SECRET_KEY=${SECRET_KEY:-}
       - APP_URL=${SERVICE_URL_WEB}
+      - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-2}
       - APPRISE_URL=http://apprise:8000
       - DOCKER_PROXY_HOST=docker-proxy
       - DOCKER_PROXY_PORT=2375
@@ -96,13 +98,13 @@ services:
       retries: 10
 
   apprise:
-    image: caronc/apprise:latest
+    image: caronc/apprise:2.4.0
     restart: unless-stopped
     environment:
       - APPRISE_STATEFUL_MODE=disabled
 
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.3.0
+    image: tecnativa/docker-socket-proxy:v0.5.0
     restart: unless-stopped
     environment:
       - BUILD=1

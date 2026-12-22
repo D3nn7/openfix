@@ -16,7 +16,8 @@ import { sourceRoutes } from './modules/sources/sources.routes';
 export async function buildApp(container: Container): Promise<FastifyInstance> {
   const app = Fastify({
     loggerInstance: container.logger,
-    trustProxy: true,
+    // A plain number makes Fastify trust nobody, so the hops are counted here.
+    trustProxy: (_address, hop) => hop < container.config.env.TRUST_PROXY_HOPS,
     bodyLimit: 1024 * 1024,
   });
   app.setValidatorCompiler(validatorCompiler);

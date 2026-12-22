@@ -19,7 +19,7 @@ COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN pnpm --filter @openfix/web build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30.9-alpine AS runtime
 ENV API_UPSTREAM=api:3000
 COPY docker/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html

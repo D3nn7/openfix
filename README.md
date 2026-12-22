@@ -89,6 +89,7 @@ Everything day-to-day is configured in the UI (sources, schedule, notifications,
 | `DATA_DIR`                                | `./data`                 | Persistent data (secret key, embedded DB, workspaces). Shared by api and worker.                |
 | `SECRET_KEY`                              | –                        | Base64 of 32 bytes. Empty: a key file is created in `DATA_DIR`.                                 |
 | `APP_URL`                                 | `http://localhost:8080`  | Public URL of the UI. Used for the Origin check, secure cookies and GitHub callbacks.           |
+| `TRUST_PROXY_HOPS`                        | `0`                      | Reverse proxies in front of the API. The compose files set `1` (nginx), Coolify `2`.            |
 | `APPRISE_URL`                             | `http://apprise:8000`    | Apprise API.                                                                                    |
 | `DOCKER_PROXY_HOST` / `DOCKER_PROXY_PORT` | `docker-proxy` / `2375`  | Docker socket proxy.                                                                            |
 | `SANDBOX_IMAGE`                           | `openfix-sandbox:latest` | Image used for fix sandboxes.                                                                   |
